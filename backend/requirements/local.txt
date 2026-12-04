@@ -1,0 +1,11 @@
+-r base.txt
+
+# Development & Testing Tools
+pytest>=8.3.3
+pytest-django>=4.9.0
+pytest-cov>=6.0.0
+ruff>=0.7.4
+black>=24.10.0
+factory-boy>=3.3.1
+freezegun>=1.5.1
+django-debug-toolbar>=4.4.6

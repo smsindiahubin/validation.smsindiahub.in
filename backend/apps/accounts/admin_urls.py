@@ -1,0 +1,38 @@
+from django.urls import path
+from apps.accounts.customer_views import (
+    AdminAlertsSweepView,
+    AdminApiKeyHistoryListView,
+    AdminCustomerDetailView,
+    AdminCustomerImpersonateView,
+    AdminCustomerListView,
+    AdminCustomerMessageStatsView,
+    AdminCustomerPricingView,
+    AdminCustomerStatusView,
+    AdminCustomerWalletAdjustmentView,
+    AdminCustomerWalletHistoryView,
+    AdminGlobalCreditListView,
+    AdminRechargeRequestActionView,
+    AdminRechargeRequestListView,
+    AdminTeamDetailView,
+    AdminTeamListCreateView,
+    AdminTrafficReportView,
+)
+
+urlpatterns = [
+    path("teams/", AdminTeamListCreateView.as_view(), name="admin-team-list"),
+    path("teams/<uuid:pk>/", AdminTeamDetailView.as_view(), name="admin-team-detail"),
+    path("api-keys/", AdminApiKeyHistoryListView.as_view(), name="admin-api-key-list"),
+    path("credit-list/", AdminGlobalCreditListView.as_view(), name="admin-credit-list"),
+    path("recharge-requests/", AdminRechargeRequestListView.as_view(), name="admin-recharge-request-list"),
+    path("recharge-requests/<uuid:pk>/action/", AdminRechargeRequestActionView.as_view(), name="admin-recharge-request-action"),
+    path("run-alerts/", AdminAlertsSweepView.as_view(), name="admin-run-alerts"),
+    path("traffic/", AdminTrafficReportView.as_view(), name="admin-traffic-report"),
+    path("", AdminCustomerListView.as_view(), name="admin-customer-list"),
+    path("<uuid:pk>/", AdminCustomerDetailView.as_view(), name="admin-customer-detail"),
+    path("<uuid:pk>/status/", AdminCustomerStatusView.as_view(), name="admin-customer-status"),
+    path("<uuid:pk>/pricing/", AdminCustomerPricingView.as_view(), name="admin-customer-pricing"),
+    path("<uuid:pk>/wallet-adjustment/", AdminCustomerWalletAdjustmentView.as_view(), name="admin-customer-wallet-adjustment"),
+    path("<uuid:pk>/wallet-history/", AdminCustomerWalletHistoryView.as_view(), name="admin-customer-wallet-history"),
+    path("<uuid:pk>/message-stats/", AdminCustomerMessageStatsView.as_view(), name="admin-customer-message-stats"),
+    path("<uuid:pk>/impersonate/", AdminCustomerImpersonateView.as_view(), name="admin-customer-impersonate"),
+]

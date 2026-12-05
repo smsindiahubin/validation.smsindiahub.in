@@ -3247,8 +3247,9 @@ export default function Home() {
               currentUser?.active_api_key ||
               currentUser?.api_key_prefix ||
               "YOUR_X_API_KEY";
-            const liveOrigin =
-              typeof window !== "undefined" ? window.location.origin : "https://validation.smsindiahub.in";
+            const liveOrigin = (
+              process.env.NEXT_PUBLIC_PORTAL_URL || "https://validation.smsindiahub.in"
+            ).replace(/\/+$/, "");
             const activeDocSvc: ServiceType = testDocService;
             const docTpl = serviceTemplates[activeDocSvc];
             const docRate = customerActiveRates.find((r: any) => r.channel === activeDocSvc)?.selling_price_inr || "0.20";

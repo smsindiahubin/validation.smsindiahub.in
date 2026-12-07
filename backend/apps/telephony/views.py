@@ -371,11 +371,26 @@ def _resolve_assigned_did(
     return base_qs.filter(phone_number__endswith=called_suffix).first()
 
 
+def _sanitize_webhook_value(val):
+    """Strips NUL bytes and CR/LF control characters that PostgreSQL text/JSONB reject."""
+    if isinstance(val, str):
+        return val.replace("\x00", "").replace("\r", "").replace("\n", "").strip()
+    if isinstance(val, dict):
+        return {
+            (_sanitize_webhook_value(k) if isinstance(k, str) else k): _sanitize_webhook_value(v)
+            for k, v in val.items()
+        }
+    if isinstance(val, list):
+        return [_sanitize_webhook_value(item) for item in val]
+    return val
+
+
 def _process_inbound_missed_call(
     raw_data: dict,
     expected_tenant: Optional[Tenant] = None,
 ) -> Response:
     """Shared inbound missed-call processor for carrier webhooks and authenticated simulation."""
+    raw_data = _sanitize_webhook_value(raw_data or {})
     has_carrier_params = any(k in raw_data for k in ("who", "ChannelID", "channel_id", "channel", "caller", "did"))
     if not has_carrier_params and "called_number" in raw_data:
         serializer = InboundCallWebhookSerializer(data=raw_data)

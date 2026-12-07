@@ -1432,7 +1432,7 @@ export default function Home() {
     });
     setIsAuthenticated(true);
     setActiveTab("overview");
-    fetchCustomerRates(profile.tenant_id);
+    fetchCustomerRates(profile.active_api_key);
     fetchWalletHistory();
     fetchCustomerApiKeys();
     fetchIpRules(profile.active_api_key);
@@ -3177,7 +3177,7 @@ export default function Home() {
                     </p>
                   </div>
                   <button
-                    onClick={() => fetchCustomerRates(currentUser?.tenant_id)}
+                    onClick={() => fetchCustomerRates()}
                     className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-50 text-slate-600 text-xs font-medium flex items-center gap-1.5 self-start sm:self-auto transition-colors"
                   >
                     <RefreshCw className="h-3 w-3 text-indigo-600" />

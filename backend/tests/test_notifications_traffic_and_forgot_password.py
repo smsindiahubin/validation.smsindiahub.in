@@ -554,19 +554,24 @@ class TestNotificationsTrafficForgotPasswordAndSecurity(TestCase):
         self.tenant_a.refresh_from_db()
         self.assertEqual(self.tenant_a.assigned_missed_call_number, "")
 
-        # New call on reassigned DID B -> Tenant B sees ONLY the new call (+919800001111)
+        # New call on reassigned DID B -> Tenant B sees ONLY the new call (919800001111)
+        # Includes carrier control chars (%0D and %00 NUL byte) to verify safe DB persistence.
         self.client.force_authenticate(user=None)
         res_wh_new = self.client.get(
             "/api/v1/telephony/missed-call/webhook/"
-            "?who=919800001111&ChannelID=8047771111&Circle=KA&Operator=VI&DateTime=2026-12-07 16:00:00"
+            "?who=919800001111&ChannelID=8047771111&Circle=Kerala%0D&Operator=%00&DateTime=2026-12-07 16:00:00"
         )
         self.assertEqual(res_wh_new.status_code, 200)
         self.client.force_authenticate(user=self.user_b)
         rec_b = self.client.get("/api/v1/telephony/missed-call/records/")
         self.assertEqual(rec_b.status_code, 200)
-        callers_b = [e["caller_number"] for e in rec_b.data["data"]["inbound_events"]]
+        events_b = rec_b.data["data"]["inbound_events"]
+        callers_b = [e["caller_number"] for e in events_b]
         self.assertIn("919800001111", callers_b)
         self.assertNotIn("+919811223344", callers_b)
+        new_ev = next(e for e in events_b if e["caller_number"] == "919800001111")
+        self.assertEqual(new_ev["circle"], "Kerala")
+        self.assertEqual(new_ev["operator"], "")
 
     def test_primary_and_fallback_channel_priority_routing(self):
         from apps.otp.models import OtpPolicy

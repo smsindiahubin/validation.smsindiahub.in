@@ -141,19 +141,29 @@ class Tenant(TimeStampedModel):
     def sync_missed_call_number(self):
         """
         Synchronizes assigned_missed_call_number with the MissedCallNumber inventory table.
-        Ensures 1:1 dedicated assignment.
+        Ensures 1:1 dedicated assignment and clears any stale mirror on a prior tenant.
         """
         from apps.telephony.models import MissedCallNumber
         num = (self.assigned_missed_call_number or "").strip().replace(" ", "").replace("-", "")
         if num:
-            MissedCallNumber.objects.filter(assigned_tenant=self).exclude(phone_number=num).update(assigned_tenant=None)
+            MissedCallNumber.objects.filter(assigned_tenant=self).exclude(phone_number=num).update(
+                assigned_tenant=None,
+                assigned_at=None,
+            )
             m_obj, _ = MissedCallNumber.objects.get_or_create(
                 phone_number=num,
-                defaults={"provider_name": "SMSINDIAHUB", "is_active": True}
+                defaults={"provider_name": "SMSINDIAHUB", "is_active": True},
             )
+            old_tenant = m_obj.assigned_tenant
+            if old_tenant and old_tenant.id != self.id and old_tenant.assigned_missed_call_number == num:
+                old_tenant.assigned_missed_call_number = ""
+                old_tenant.save(update_fields=["assigned_missed_call_number", "updated_at"])
             m_obj.assigned_tenant = self
             m_obj.is_active = True
             m_obj.assigned_at = timezone.now()
             m_obj.save(update_fields=["assigned_tenant", "is_active", "assigned_at", "updated_at"])
         else:
-            MissedCallNumber.objects.filter(assigned_tenant=self).update(assigned_tenant=None)
+            MissedCallNumber.objects.filter(assigned_tenant=self).update(
+                assigned_tenant=None,
+                assigned_at=None,
+            )

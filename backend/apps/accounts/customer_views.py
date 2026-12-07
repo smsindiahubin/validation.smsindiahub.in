@@ -26,7 +26,7 @@ from apps.audit.models import AuditAction, AuditLog
 from apps.pricing.models import BillingUnit, ChannelType, ServicePrice
 from apps.pricing.services import PricingService
 from apps.tenants.models import Team, Tenant, TenantType
-from apps.wallet.models import RechargeRequest, RechargeStatus, Wallet, WalletTransaction
+from apps.wallet.models import RechargeRequest, RechargeStatus, TransactionType, Wallet, WalletTransaction
 from apps.wallet.serializers import RechargeRequestDetailSerializer, WalletTransactionSerializer
 from apps.wallet.services import WalletService
 
@@ -1475,7 +1475,8 @@ class AdminApiKeyHistoryListView(AdminBasePermissionMixin, APIView):
 class AdminGlobalCreditListView(AdminBasePermissionMixin, APIView):
     """
     GET /api/v1/admin/customers/credit-list/
-    Returns global wallet credit/debit adjustment ledger across ALL customer users,
+    Returns global admin wallet credit/debit adjustment ledger across ALL customer users
+    (TransactionType.CREDIT and TransactionType.DEBIT only, excluding per-message OTP charges),
     showing username, email, company, date, transaction direction (ADDED/REDUCED),
     amount updated, balance after, and description.
     """
@@ -1494,14 +1495,17 @@ class AdminGlobalCreditListView(AdminBasePermissionMixin, APIView):
                     to_attr="prefetched_customer_users",
                 )
             )
-            .filter(tenant__tenant_type=TenantType.CUSTOMER)
+            .filter(
+                tenant__tenant_type=TenantType.CUSTOMER,
+                transaction_type__in=[TransactionType.CREDIT, TransactionType.DEBIT],
+            )
             .order_by("-created_at")
         )
 
         if tx_filter == "ADDED":
-            qs = qs.filter(transaction_type__in=["CREDIT", "RELEASE", "REVERSAL"])
+            qs = qs.filter(transaction_type=TransactionType.CREDIT)
         elif tx_filter == "REDUCED":
-            qs = qs.filter(transaction_type__in=["DEBIT", "CAPTURE", "RESERVATION"])
+            qs = qs.filter(transaction_type=TransactionType.DEBIT)
 
         if search:
             matching_user_tenant_ids = User.objects.filter(
@@ -1526,11 +1530,11 @@ class AdminGlobalCreditListView(AdminBasePermissionMixin, APIView):
         agg = qs.aggregate(
             total_count=Count("id"),
             total_added_paise=Coalesce(
-                Sum("amount_paise", filter=Q(transaction_type__in=["CREDIT", "RELEASE", "REVERSAL"])),
+                Sum("amount_paise", filter=Q(transaction_type=TransactionType.CREDIT)),
                 0,
             ),
             total_reduced_paise=Coalesce(
-                Sum("amount_paise", filter=Q(transaction_type__in=["DEBIT", "CAPTURE", "RESERVATION"])),
+                Sum("amount_paise", filter=Q(transaction_type=TransactionType.DEBIT)),
                 0,
             ),
         )
@@ -1547,7 +1551,7 @@ class AdminGlobalCreditListView(AdminBasePermissionMixin, APIView):
             )
             u_email = primary_user.email if primary_user else (tenant.contact_email if tenant else "")
             comp = tenant.company_name or tenant.name if tenant else ""
-            is_added = tx.transaction_type in ("CREDIT", "RELEASE", "REVERSAL")
+            is_added = tx.transaction_type == TransactionType.CREDIT
             direction = "ADDED" if is_added else "REDUCED"
 
             records.append(

@@ -224,6 +224,11 @@ class MissedCallRecordsListView(TelephonyTenantMixin, APIView):
                         "current_page": 1,
                         "has_next": False,
                         "has_previous": False,
+                        "inbound_events_total_count": 0,
+                        "inbound_events_total_pages": 1,
+                        "inbound_events_current_page": 1,
+                        "inbound_events_has_next": False,
+                        "inbound_events_has_previous": False,
                     },
                     "error": None,
                 }
@@ -248,7 +253,7 @@ class MissedCallRecordsListView(TelephonyTenantMixin, APIView):
                 | models.Q(customer_reference_id__icontains=search)
             )
 
-        # 3. Pagination (safely handle non-numeric query params)
+        # 3. Pagination for verification requests (safely handle non-numeric query params)
         try:
             page_num = max(1, int(request.query_params.get("page", 1)))
         except (TypeError, ValueError):
@@ -260,13 +265,18 @@ class MissedCallRecordsListView(TelephonyTenantMixin, APIView):
         paginator = Paginator(queryset, page_size)
         page = paginator.get_page(page_num)
 
-        # 4. Also fetch raw InboundCallEvents matching ONLY this tenant's assigned DID(s)
+        # 4. Fetch ALL raw InboundCallEvents matching ONLY this tenant's currently assigned DID(s)
+        #    and received during the current assignment window (prevents cross-tenant leak on reassignment).
         did_q = models.Q()
         for num_obj in assigned_nums:
             clean_did = normalize_phone(num_obj.phone_number)
             suffix = clean_did[-10:] if len(clean_did) >= 10 else clean_did
+            per_num_q = models.Q(called_number=num_obj.phone_number)
             if suffix:
-                did_q |= models.Q(called_number__endswith=suffix) | models.Q(called_number=num_obj.phone_number)
+                per_num_q |= models.Q(called_number__endswith=suffix)
+            if num_obj.assigned_at:
+                per_num_q &= models.Q(created_at__gte=num_obj.assigned_at)
+            did_q |= per_num_q
 
         events_qs = (
             InboundCallEvent.objects.filter(did_q)
@@ -277,6 +287,18 @@ class MissedCallRecordsListView(TelephonyTenantMixin, APIView):
             events_qs = events_qs.filter(
                 models.Q(caller_number__icontains=search) | models.Q(called_number__icontains=search)
             )
+
+        try:
+            events_page_num = max(1, int(request.query_params.get("events_page", 1)))
+        except (TypeError, ValueError):
+            events_page_num = 1
+        try:
+            events_page_size = max(1, min(int(request.query_params.get("events_page_size", 50)), 200))
+        except (TypeError, ValueError):
+            events_page_size = 50
+        events_paginator = Paginator(events_qs, events_page_size)
+        events_page = events_paginator.get_page(events_page_num)
+
         inbound_events = [
             {
                 "id": str(ev.id),
@@ -292,7 +314,7 @@ class MissedCallRecordsListView(TelephonyTenantMixin, APIView):
                 "verification_request_id": str(ev.verification_request_id) if ev.verification_request_id else None,
                 "created_at": ev.created_at.isoformat() if ev.created_at else None,
             }
-            for ev in events_qs[:50]
+            for ev in events_page.object_list
         ]
 
         serializer = MissedCallVerificationRequestDetailSerializer(page.object_list, many=True)
@@ -308,6 +330,11 @@ class MissedCallRecordsListView(TelephonyTenantMixin, APIView):
                     "current_page": page.number,
                     "has_next": page.has_next(),
                     "has_previous": page.has_previous(),
+                    "inbound_events_total_count": events_paginator.count,
+                    "inbound_events_total_pages": events_paginator.num_pages,
+                    "inbound_events_current_page": events_page.number,
+                    "inbound_events_has_next": events_page.has_next(),
+                    "inbound_events_has_previous": events_page.has_previous(),
                 },
                 "error": None,
             }

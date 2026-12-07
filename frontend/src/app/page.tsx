@@ -690,6 +690,21 @@ export default function Home() {
   const [mcSimResult, setMcSimResult] = useState<any>(null);
   const [mcRecords, setMcRecords] = useState<any[]>([]);
   const [mcInboundEvents, setMcInboundEvents] = useState<any[]>([]);
+  const [mcEventsSearch, setMcEventsSearch] = useState("");
+  const [mcEventsPage, setMcEventsPage] = useState(1);
+  const [mcEventsMeta, setMcEventsMeta] = useState<{
+    total_count: number;
+    total_pages: number;
+    current_page: number;
+    has_next: boolean;
+    has_previous: boolean;
+  }>({
+    total_count: 0,
+    total_pages: 1,
+    current_page: 1,
+    has_next: false,
+    has_previous: false,
+  });
 
   const _getTenantAuthHeaders = (explicitApiKey?: string) => {
     const apiKey = explicitApiKey || activeApiKeySecret || currentUser?.active_api_key || "";
@@ -720,9 +735,19 @@ export default function Home() {
     } catch {}
   };
 
-  const fetchMcRecords = async (explicitApiKey?: string) => {
+  const fetchMcRecords = async (
+    explicitApiKey?: string,
+    searchOverride?: string,
+    pageOverride?: number
+  ) => {
     try {
-      const res = await fetch("/api/v1/telephony/missed-call/records/", {
+      const q = searchOverride !== undefined ? searchOverride : mcEventsSearch;
+      const pageNum = pageOverride !== undefined ? pageOverride : mcEventsPage;
+      const params = new URLSearchParams();
+      params.set("events_page", String(pageNum));
+      params.set("events_page_size", "50");
+      if (q.trim()) params.set("search", q.trim());
+      const res = await fetch(`/api/v1/telephony/missed-call/records/?${params.toString()}`, {
         credentials: "include",
         headers: _getTenantAuthHeaders(explicitApiKey),
       });
@@ -730,7 +755,15 @@ export default function Home() {
         const json = await res.json();
         if (json.data) {
           setMcRecords(Array.isArray(json.data.records) ? json.data.records : []);
-          setMcInboundEvents(Array.isArray(json.data.inbound_events) ? json.data.inbound_events : []);
+          const evs = Array.isArray(json.data.inbound_events) ? json.data.inbound_events : [];
+          setMcInboundEvents(evs);
+          setMcEventsMeta({
+            total_count: json.data.inbound_events_total_count ?? evs.length,
+            total_pages: json.data.inbound_events_total_pages ?? 1,
+            current_page: json.data.inbound_events_current_page ?? pageNum,
+            has_next: Boolean(json.data.inbound_events_has_next),
+            has_previous: Boolean(json.data.inbound_events_has_previous),
+          });
         }
       }
     } catch {}
@@ -1566,7 +1599,10 @@ export default function Home() {
     } else if (activeTab === "overview" || activeTab === "reports") {
       fetchCustomerRates();
       fetchUsageAndDeliveryStats(undefined, reportDays, reportStartDate, reportEndDate, reportChannel);
-      if (activeTab === "overview") fetchIpRules();
+      if (activeTab === "overview") {
+        fetchIpRules();
+        fetchAssignedNumber();
+      }
     } else if (activeTab === "wallet") {
       fetchCustomerRates();
       fetchWalletHistory();
@@ -1576,6 +1612,15 @@ export default function Home() {
       fetchOtpPolicy();
     }
   }, [activeTab, currentUser?.id]);
+
+  // Live auto-refresh for Missed Call inbound callers while user is on the Missed Call tab
+  useEffect(() => {
+    if (!currentUser?.id || activeTab !== "missed_call") return;
+    const timer = setInterval(() => {
+      fetchMcRecords(undefined, mcEventsSearch, mcEventsPage);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [activeTab, currentUser?.id, mcEventsSearch, mcEventsPage]);
 
   // Usage & Delivery Reports State (Live from Database)
   const [usageStats, setUsageStats] = useState<any | null>(null);
@@ -6776,27 +6821,32 @@ export default function Home() {
                 {(() => {
                   const origin =
                     typeof window !== "undefined" ? window.location.origin : "https://validation.smsindiahub.in";
-                  const webhookUrl = `${origin}/api/v1/telephony/missed-call/webhook/?who=%who&ChannelID=%channel&Circle=%circle&Operator=%operator&DateTime=%time`;
+                  const webhookUrl = `${origin}/api/v1/telephony/missed-call/webhook/?secret=YOUR_MISSED_CALL_WEBHOOK_SECRET&who=%who&ChannelID=%channel&Circle=%circle&Operator=%operator&DateTime=%datestampyyyyMMdd`;
                   return (
-                    <div className="flex items-center gap-2 bg-white border border-teal-200 rounded-lg px-3 py-2">
-                      <code className="flex-1 font-mono text-[11px] text-slate-900 break-all select-all">
-                        {webhookUrl}
-                      </code>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (typeof navigator !== "undefined" && navigator.clipboard) {
-                            navigator.clipboard.writeText(webhookUrl);
-                          }
-                          setCopiedWebhook(true);
-                          setTimeout(() => setCopiedWebhook(false), 2000);
-                        }}
-                        title="Copy Webhook URL"
-                        className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-teal-600 hover:bg-teal-700 text-white font-semibold text-[11px] transition-colors cursor-pointer"
-                      >
-                        {copiedWebhook ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                        <span>{copiedWebhook ? "Copied" : "Copy"}</span>
-                      </button>
+                    <div className="space-y-2">
+                      <div className="flex items-center gap-2 bg-white border border-teal-200 rounded-lg px-3 py-2">
+                        <code className="flex-1 font-mono text-[11px] text-slate-900 break-all select-all">
+                          {webhookUrl}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (typeof navigator !== "undefined" && navigator.clipboard) {
+                              navigator.clipboard.writeText(webhookUrl);
+                            }
+                            setCopiedWebhook(true);
+                            setTimeout(() => setCopiedWebhook(false), 2000);
+                          }}
+                          title="Copy Webhook URL"
+                          className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-teal-600 hover:bg-teal-700 text-white font-semibold text-[11px] transition-colors cursor-pointer"
+                        >
+                          {copiedWebhook ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                          <span>{copiedWebhook ? "Copied" : "Copy"}</span>
+                        </button>
+                      </div>
+                      <p className="text-[11px] text-teal-900/80">
+                        Replace <code className="font-mono font-semibold">YOUR_MISSED_CALL_WEBHOOK_SECRET</code> with your configured webhook secret before submitting to the carrier portal. Supports <code className="font-mono">%datestampyyyyMMdd</code> or <code className="font-mono">%time</code>.
+                      </p>
                     </div>
                   );
                 })()}
@@ -6870,13 +6920,32 @@ export default function Home() {
 
                 {/* Tracked Inbound Carrier Webhook Calls (Assigned DID Only) */}
                 <div className="pt-4 border-t border-slate-100 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                      Tracked Inbound Webhook Calls (Assigned Number: {assignedNumber?.phone_number || "None"})
-                    </h4>
-                    <span className="text-[11px] font-mono text-slate-500">
-                      {mcInboundEvents.length} event(s)
-                    </span>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                        Tracked Inbound Webhook Calls (Assigned Number: {assignedNumber?.phone_number || currentUser?.assigned_missed_call_number || "None"})
+                      </h4>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        Every mobile number that calls your assigned missed call number appears here automatically (auto-refreshes every 5s).
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={mcEventsSearch}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setMcEventsSearch(val);
+                          setMcEventsPage(1);
+                          fetchMcRecords(undefined, val, 1);
+                        }}
+                        placeholder="Search caller number..."
+                        className="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-600 focus:bg-white w-44"
+                      />
+                      <span className="text-[11px] font-mono text-slate-600 font-semibold whitespace-nowrap">
+                        {mcEventsMeta.total_count} caller(s)
+                      </span>
+                    </div>
                   </div>
                   <div className="overflow-x-auto">
                     <table className="w-full text-left text-xs">
@@ -6920,6 +6989,39 @@ export default function Home() {
                       </tbody>
                     </table>
                   </div>
+                  {mcEventsMeta.total_pages > 1 && (
+                    <div className="flex items-center justify-between pt-2 text-xs text-slate-600">
+                      <span className="font-mono">
+                        Page {mcEventsMeta.current_page} of {mcEventsMeta.total_pages} ({mcEventsMeta.total_count} total)
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={!mcEventsMeta.has_previous}
+                          onClick={() => {
+                            const prev = Math.max(1, mcEventsMeta.current_page - 1);
+                            setMcEventsPage(prev);
+                            fetchMcRecords(undefined, mcEventsSearch, prev);
+                          }}
+                          className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                        >
+                          Previous
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!mcEventsMeta.has_next}
+                          onClick={() => {
+                            const next = mcEventsMeta.current_page + 1;
+                            setMcEventsPage(next);
+                            fetchMcRecords(undefined, mcEventsSearch, next);
+                          }}
+                          className="px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-50 disabled:opacity-40 cursor-pointer"
+                        >
+                          Next
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

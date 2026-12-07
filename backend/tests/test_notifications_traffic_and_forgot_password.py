@@ -532,16 +532,41 @@ class TestNotificationsTrafficForgotPasswordAndSecurity(TestCase):
         )
         self.assertEqual(res_wh_b.status_code, 200)
 
-        # User A sees ONLY DID A events
+        # User A sees ONLY DID A events + pagination metadata
         self.client.force_authenticate(user=self.user_a)
-        rec_res = self.client.get("/api/v1/telephony/missed-call/records/")
+        rec_res = self.client.get("/api/v1/telephony/missed-call/records/?events_page=1&events_page_size=1")
         self.assertEqual(rec_res.status_code, 200)
         events = rec_res.data["data"]["inbound_events"]
         self.assertEqual(len(events), 1)
+        self.assertEqual(rec_res.data["data"]["inbound_events_total_count"], 1)
         self.assertEqual(events[0]["called_number"], "+918047771111")
         self.assertEqual(events[0]["caller_number"], "+919811223344")
         self.assertEqual(events[0]["circle"], "DL")
         self.assertEqual(events[0]["operator"], "AIRTEL")
+
+        # Reassign DID A from Tenant A to Tenant B via sync_missed_call_number:
+        # Tenant A mirror must clear, and Tenant B must NOT see Tenant A's earlier caller.
+        self.tenant_a.assigned_missed_call_number = "+918047771111"
+        self.tenant_a.save(update_fields=["assigned_missed_call_number", "updated_at"])
+        self.tenant_b.assigned_missed_call_number = "+918047771111"
+        self.tenant_b.sync_missed_call_number()
+        self.tenant_b.save(update_fields=["assigned_missed_call_number", "updated_at"])
+        self.tenant_a.refresh_from_db()
+        self.assertEqual(self.tenant_a.assigned_missed_call_number, "")
+
+        # New call on reassigned DID B -> Tenant B sees ONLY the new call (+919800001111)
+        self.client.force_authenticate(user=None)
+        res_wh_new = self.client.get(
+            "/api/v1/telephony/missed-call/webhook/"
+            "?who=919800001111&ChannelID=8047771111&Circle=KA&Operator=VI&DateTime=2026-12-07 16:00:00"
+        )
+        self.assertEqual(res_wh_new.status_code, 200)
+        self.client.force_authenticate(user=self.user_b)
+        rec_b = self.client.get("/api/v1/telephony/missed-call/records/")
+        self.assertEqual(rec_b.status_code, 200)
+        callers_b = [e["caller_number"] for e in rec_b.data["data"]["inbound_events"]]
+        self.assertIn("919800001111", callers_b)
+        self.assertNotIn("+919811223344", callers_b)
 
     def test_primary_and_fallback_channel_priority_routing(self):
         from apps.otp.models import OtpPolicy

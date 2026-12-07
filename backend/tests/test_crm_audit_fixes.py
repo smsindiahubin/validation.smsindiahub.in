@@ -18,7 +18,7 @@ from apps.pricing.models import BillingUnit, ChannelType, ServicePrice
 from apps.telephony.models import MissedCallNumber, MissedCallVerificationRequest, VerificationStatus
 from apps.templates.models import DltTemplate, TemplateStatus
 from apps.tenants.models import Tenant, TenantType
-from apps.wallet.models import RechargeRequest, RechargeStatus
+from apps.wallet.models import RechargeRequest, RechargeStatus, TransactionType, WalletTransaction
 from apps.wallet.services import WalletService
 
 
@@ -302,10 +302,74 @@ class TestCRMAuditFixes(TestCase):
             reference_id=f"SUM_CHECK_{uuid.uuid4().hex[:6]}",
             description="MultiUserCreditCheck",
         )
+        # Reserve and capture per-message OTP billing funds -> must NOT appear in Admin Credit List
+        WalletService.reserve_funds(
+            tenant=self.tenant_a,
+            amount_paise=25,
+            reference_id=f"OTP_RES_{uuid.uuid4().hex[:6]}",
+            description="Per-message reservation",
+        )
+        WalletService.capture_reservation(
+            tenant=self.tenant_a,
+            amount_paise=25,
+            reference_id=WalletTransaction.objects.filter(
+                tenant=self.tenant_a, transaction_type=TransactionType.RESERVATION
+            )
+            .order_by("-created_at")
+            .first()
+            .reference_id,
+            description="Per-message capture",
+        )
+        WalletService.reserve_funds(
+            tenant=self.tenant_a,
+            amount_paise=30,
+            reference_id=f"OTP_REL_{uuid.uuid4().hex[:6]}",
+            description="Per-message release reserve",
+        )
+        WalletService.release_reservation(
+            tenant=self.tenant_a,
+            amount_paise=30,
+            reference_id=WalletTransaction.objects.filter(
+                tenant=self.tenant_a, transaction_type=TransactionType.RESERVATION
+            )
+            .order_by("-created_at")
+            .first()
+            .reference_id,
+            description="Per-message release",
+        )
+        wallet_a = self.tenant_a.wallet
+        wallet_a.refresh_from_db()
+        wallet_a.balance_paise -= 5000
+        wallet_a.save(update_fields=["balance_paise", "updated_at"])
+        WalletTransaction.objects.create(
+            wallet=wallet_a,
+            tenant=self.tenant_a,
+            transaction_type=TransactionType.DEBIT,
+            amount_paise=5000,
+            balance_after_paise=wallet_a.balance_paise,
+            reserved_after_paise=wallet_a.reserved_paise,
+            reference_id=f"ADMIN_ADJ_{uuid.uuid4().hex[:6]}",
+            description="Admin debit adjustment",
+        )
+
         self.client.force_authenticate(user=self.admin_user)
         res_credit = self.client.get("/api/v1/admin/customers/credit-list/?search=AlphaTwo")
         self.assertEqual(res_credit.status_code, 200)
         self.assertEqual(res_credit.data["data"]["total_added_inr"], "250.00")
+        self.assertEqual(res_credit.data["data"]["total_reduced_inr"], "50.00")
+        self.assertEqual(res_credit.data["data"]["total_count"], 2)
+        tx_types = {r["transaction_type"] for r in res_credit.data["data"]["records"]}
+        self.assertEqual(tx_types, {"CREDIT", "DEBIT"})
+
+        res_added = self.client.get("/api/v1/admin/customers/credit-list/?search=AlphaTwo&type=ADDED")
+        self.assertEqual(res_added.status_code, 200)
+        self.assertEqual(res_added.data["data"]["total_count"], 1)
+        self.assertEqual(res_added.data["data"]["records"][0]["transaction_type"], "CREDIT")
+
+        res_reduced = self.client.get("/api/v1/admin/customers/credit-list/?search=AlphaTwo&type=REDUCED")
+        self.assertEqual(res_reduced.status_code, 200)
+        self.assertEqual(res_reduced.data["data"]["total_count"], 1)
+        self.assertEqual(res_reduced.data["data"]["records"][0]["transaction_type"], "DEBIT")
 
         # Register DID assigned to tenant_a -> mirrors on tenant_a.assigned_missed_call_number
         did_phone = f"+918049{uuid.uuid4().hex[:6]}"

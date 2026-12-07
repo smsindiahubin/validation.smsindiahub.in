@@ -438,11 +438,11 @@ class TestOutboxAndLiveProvider(TransactionTestCase):
         self.assertEqual(event.status, OutboxStatus.DEAD_LETTER)
         self.assertIn("Decryption failure", event.error_message)
 
-    def test_smsindiahub_live_adapter_uses_http_post_not_get(self):
+    def test_smsindiahub_live_adapter_uses_http_get_query_params(self):
         """
-        Verifies FINDING-02 fix & exact /api/mt/SendSMS gateway parameters:
-        SmsIndiaHubLiveAdapter MUST dispatch via HTTP POST with form-encoded body,
-        NEVER exposing APIKey or OTP in URL query parameters via HTTP GET.
+        Verifies exact /api/mt/SendSMS gateway parameters:
+        cloud.smsindiahub.in/api/mt/SendSMS requires HTTP GET query parameters
+        (POST form data returns ErrorCode '1': login details cannot be blank).
         """
         from unittest.mock import MagicMock, patch
 
@@ -458,28 +458,27 @@ class TestOutboxAndLiveProvider(TransactionTestCase):
         mock_response.text = '{"ErrorCode": "000", "ErrorMessage": "Success", "JobId": "sih_test_job_123"}'
         mock_response.json.return_value = {"ErrorCode": "000", "ErrorMessage": "Success", "JobId": "sih_test_job_123"}
 
-        with patch("apps.providers.adapters.smsindiahub_live.requests.post", return_value=mock_response) as mock_post, \
-             patch("apps.providers.adapters.smsindiahub_live.requests.get") as mock_get:
+        with patch("apps.providers.adapters.smsindiahub_live.requests.get", return_value=mock_response) as mock_get, \
+             patch("apps.providers.adapters.smsindiahub_live.requests.post") as mock_post:
 
             result = adapter.submit_message(
                 recipient="+919811122233",
                 message_text="Your OTP is 776655. Valid for 5 minutes.",
-                correlation_id="attempt_post_test_01",
+                correlation_id="attempt_get_test_01",
                 metadata={"template_id": "1007259412996365221", "sender_id": "SIHOTP"},
             )
 
-            # Assert requests.get was NEVER called
-            mock_get.assert_not_called()
+            # Assert requests.post was NEVER called
+            mock_post.assert_not_called()
 
-            # Assert requests.post was called exactly once with permanent /api/mt/SendSMS URL
-            mock_post.assert_called_once()
-            self.assertEqual(mock_post.call_args[0][0], "https://cloud.smsindiahub.in/api/mt/SendSMS")
-            call_kwargs = mock_post.call_args[1]
+            # Assert requests.get was called exactly once with permanent /api/mt/SendSMS URL
+            mock_get.assert_called_once()
+            self.assertEqual(mock_get.call_args[0][0], "https://cloud.smsindiahub.in/api/mt/SendSMS")
+            call_kwargs = mock_get.call_args[1]
 
-            # Verify POST payload is in data dictionary (form-encoded body)
-            self.assertEqual(call_kwargs.get("headers"), {"Content-Type": "application/x-www-form-urlencoded"})
-            self.assertIn("data", call_kwargs)
-            post_data = call_kwargs["data"]
+            # Verify GET payload is in params dictionary
+            self.assertIn("params", call_kwargs)
+            post_data = call_kwargs["params"]
             self.assertEqual(post_data["APIKey"], "secret_live_telecom_key_12345")
             self.assertEqual(post_data["senderid"], "SIHOTP")
             self.assertEqual(post_data["channel"], "Trans")

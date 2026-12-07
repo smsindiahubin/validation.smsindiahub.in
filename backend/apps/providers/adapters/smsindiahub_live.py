@@ -210,11 +210,10 @@ class SmsIndiaHubLiveAdapter(BaseProviderAdapter):
                     raw_response_redacted={"ErrorCode": "000", "ErrorMessage": "Success", "JobId": msg_id},
                 )
 
-            # Live HTTP Request via POST with form-encoded body to prevent URL credential & OTP leakage
-            response = requests.post(
+            # Live HTTP GET request with query parameters (required by cloud.smsindiahub.in MT SendSMS endpoint)
+            response = requests.get(
                 self.base_url,
-                data=params,
-                headers={"Content-Type": "application/x-www-form-urlencoded"},
+                params=params,
                 timeout=self.timeout_seconds,
             )
             raw_text = response.text.strip()

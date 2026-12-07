@@ -89,7 +89,7 @@ class TestLiveFourChannelPermanentEndpoints(TransactionTestCase):
         mock_resp.text = '{"ErrorCode":"000","ErrorMessage":"Done","JobId":"sih_sms_9911"}'
         mock_resp.json.return_value = {"ErrorCode": "000", "ErrorMessage": "Done", "JobId": "sih_sms_9911"}
 
-        with patch("apps.providers.adapters.smsindiahub_live.requests.post", return_value=mock_resp) as mock_post:
+        with patch("apps.providers.adapters.smsindiahub_live.requests.get", return_value=mock_resp) as mock_get:
             otp_req, raw_otp, _ = OtpService.create_and_dispatch_otp(
                 tenant=self.tenant,
                 application=self.app,
@@ -97,9 +97,9 @@ class TestLiveFourChannelPermanentEndpoints(TransactionTestCase):
                 channel=ChannelType.SMS,
             )
 
-        mock_post.assert_called_once()
-        self.assertEqual(mock_post.call_args[0][0], "https://cloud.smsindiahub.in/api/mt/SendSMS")
-        data = mock_post.call_args[1]["data"]
+        mock_get.assert_called_once()
+        self.assertEqual(mock_get.call_args[0][0], "https://cloud.smsindiahub.in/api/mt/SendSMS")
+        data = mock_get.call_args[1]["params"]
         self.assertEqual(data["APIKey"], "cust_sms_api_key_test_001")
         self.assertEqual(data["senderid"], "IIDMTB")
         self.assertEqual(data["channel"], "Trans")

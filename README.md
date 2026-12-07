@@ -42,7 +42,7 @@
 
 | Channel | Upstream Provider / Endpoint | Key Capabilities |
 | :--- | :--- | :--- |
-| **SMS OTP** | SMSIndiaHub MT (`https://cloud.smsindiahub.in/api/mt/SendSMS`) | `POST` form-urlencoded dispatch with TRAI DLT validation (`Sender ID`, `DLTTemplateId`, `PEId`, `APIKey`), GSM-7 / Unicode segment calculation, and DLR webhook callback auto-fallback. |
+| **SMS OTP** | SMSIndiaHub MT (`https://cloud.smsindiahub.in/api/mt/SendSMS`) | HTTPS `GET` query dispatch with TRAI DLT validation (`Sender ID`, `DLTTemplateId`, `PEId`, `APIKey`), GSM-7 / Unicode segment calculation, and DLR webhook callback auto-fallback. |
 | **WhatsApp OTP** | Omni / Meta Cloud API (`https://omni.smsindiahub.in/v23.0/{phone_number_id}/messages`) | Per-tenant Omni API key, Phone Number ID, WABA ID, language, optional `COPY_CODE` button, custom `{{OTP}}` body, and strict SSRF URL allowlisting (`omni.smsindiahub.in`, `graph.facebook.com`). |
 | **Voice IVR / TTS OTP** | SMSIndiaHub Voice (`https://voice.smsindiahub.in/vb-api/v2/broadcasting`) | Text-to-Speech outbound verification calls (`userId`, `userToken`, `planId`, `language`, `voiceGender`, `speechRate`, `repeat_count`) with automatic pause-comma digit formatting (`1,,,,,2,,,,,3,,,,,4`). |
 | **Email OTP** | SendGrid Web API v3 (`https://api.sendgrid.com/v3/mail/send`) | Isolated per-tenant SendGrid API key, verified `from_email`, optional dynamic template ID (`d-...`), HTML/CRLF injection sanitization, plus fallback support via `authorized_email`. |

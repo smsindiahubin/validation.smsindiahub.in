@@ -30,6 +30,69 @@ def get_support_details() -> dict:
     }
 
 
+def _send_via_sendgrid_rest(
+    *,
+    sendgrid_api_key: str,
+    sender_email: str,
+    recipient: str,
+    bcc_list: List[str],
+    subject: str,
+    text_body: str,
+    html_body: Optional[str],
+) -> bool:
+    """Direct HTTPS fallback to SendGrid v3 REST API when the sendgrid SDK is unavailable."""
+    try:
+        import requests as http_requests
+
+        personalization: dict = {"to": [{"email": recipient}]}
+        if bcc_list:
+            personalization["bcc"] = [{"email": addr} for addr in bcc_list]
+        content = [{"type": "text/plain", "value": text_body}]
+        if html_body:
+            content.append({"type": "text/html", "value": html_body})
+        sg_url = getattr(settings, "SENDGRID_API_URL", "") or "https://api.sendgrid.com/v3/mail/send"
+        resp = http_requests.post(
+            sg_url,
+            json={
+                "personalizations": [personalization],
+                "from": {"email": sender_email},
+                "subject": subject,
+                "content": content,
+            },
+            headers={
+                "Authorization": f"Bearer {sendgrid_api_key}",
+                "Content-Type": "application/json",
+            },
+            timeout=10,
+        )
+        if 200 <= resp.status_code < 300:
+            logger.info(
+                "Notification email sent via SendGrid REST: from='%s' to='%s' status=%s",
+                sender_email,
+                recipient,
+                resp.status_code,
+            )
+            return True
+        logger.error(
+            "SendGrid REST returned status %s for '%s' from='%s' to='%s' body=%s",
+            resp.status_code,
+            subject,
+            sender_email,
+            recipient,
+            resp.text[:300],
+        )
+        return False
+    except Exception as rest_exc:
+        logger.error(
+            "SendGrid REST dispatch failed for '%s' from='%s' to='%s': %s",
+            subject,
+            sender_email,
+            recipient,
+            str(rest_exc),
+        )
+        return False
+
+
 def send_platform_email(
     *,
     to_email: str,
@@ -86,18 +149,31 @@ def send_platform_email(
                     status_code,
                 )
                 return True
-            logger.warning(
-                "SendGrid returned non-2xx status %s for '%s' to '%s' body=%s",
+            logger.error(
+                "SendGrid returned non-2xx status %s for '%s' from='%s' to='%s' body=%s",
                 status_code,
                 subject,
+                sender_email,
                 recipient,
                 getattr(response, "body", b""),
             )
             if not getattr(settings, "EMAIL_HOST", ""):
                 return False
+        except ImportError:
+            sent = _send_via_sendgrid_rest(
+                sendgrid_api_key=sendgrid_api_key,
+                sender_email=sender_email,
+                recipient=recipient,
+                bcc_list=bcc_list,
+                subject=subject,
+                text_body=text_body,
+                html_body=html_body,
+            )
+            if sent or not getattr(settings, "EMAIL_HOST", ""):
+                return sent
         except Exception as exc:
             err_body = getattr(exc, "body", "")
-            logger.warning(
+            logger.error(
                 "SendGrid dispatch failed for '%s' from='%s' to='%s': %s %s",
                 subject,
                 sender_email,

@@ -211,9 +211,9 @@ class TestMultiChannelAndFallbackSprint7(TransactionTestCase):
         )
         self.assertEqual(result["status"], OtpStatus.VERIFIED)
 
-    def test_voice_otp_simulated_rejection_releases_funds(self):
+    def test_voice_otp_simulated_rejection_charges_funds(self):
         """
-        Simulated carrier rejection on Voice OTP releases the reserved fee
+        Provider rejection on Voice OTP captures/deducts the reserved fee (35 paise)
         and sets status to REJECTED.
         """
         recipient_phone = "+919876500000"
@@ -229,11 +229,102 @@ class TestMultiChannelAndFallbackSprint7(TransactionTestCase):
         self.assertEqual(attempt.status, DeliveryStatus.REJECTED)
         self.assertEqual(attempt.error_code, "LINE_BUSY_OR_UNREACHABLE")
 
-        # Full 5000 paise preserved in wallet (reservation was released)
+        # Voice selling_price_paise (35p) deducted from 5000 -> 4965
         wallet = self.tenant.wallet
         wallet.refresh_from_db()
-        self.assertEqual(wallet.balance_paise, 5000)
+        self.assertEqual(wallet.balance_paise, 4965)
         self.assertEqual(wallet.reserved_paise, 0)
+
+    def test_rejected_messages_charged_across_sms_whatsapp_voice_email_not_missed_call(self):
+        """
+        REJECTED attempts across SMS, WHATSAPP, VOICE, and EMAIL capture their
+        configured fee in Wallet + Reports + CSV, while unverified MISSED_CALL charges 0.
+        """
+        from apps.pricing.services import PricingService
+        from apps.providers.adapters.base import ProviderOutcome, ProviderSubmissionResult
+        from apps.reporting.services import ReportingService
+        from apps.telephony.models import MissedCallNumber, MissedCallVerificationRequest, VerificationStatus
+        from apps.wallet.models import TransactionType
+
+        class RejectingAdapter:
+            def submit_message(self, recipient, message_text, correlation_id, metadata=None):
+                return ProviderSubmissionResult(
+                    outcome=ProviderOutcome.REJECTED,
+                    error_code="PROVIDER_REJECTED",
+                    error_message="Simulated rejection",
+                    raw_response_redacted={"rejected": True},
+                )
+
+        ServicePrice.objects.create(
+            tenant=None,
+            channel=ChannelType.MISSED_CALL,
+            route="DEFAULT",
+            purchase_price_paise=10,
+            selling_price_paise=15,
+            effective_from=timezone.now(),
+        )
+        # Ensure EMAIL price has deterministic selling_price_paise (e.g. 5p from setUp or resolve)
+        email_price = PricingService.resolve_price(self.tenant, channel=ChannelType.EMAIL).selling_price_paise
+        expected_total_paise = 18 + 25 + 35 + email_price
+
+        wallet = self.tenant.wallet
+        wallet.refresh_from_db()
+        start_bal = wallet.balance_paise
+
+        for ch, rcpt in (
+            (ChannelType.SMS, "+919876511101"),
+            (ChannelType.WHATSAPP, "+919876511102"),
+            (ChannelType.VOICE, "+919876511103"),
+            (ChannelType.EMAIL, "rej@example.com"),
+        ):
+            req, _, _ = OtpService.create_and_dispatch_otp(
+                tenant=self.tenant,
+                application=self.app,
+                recipient=rcpt,
+                channel=ch,
+                provider_adapter=RejectingAdapter(),
+            )
+            self.assertEqual(req.status, OtpStatus.REJECTED)
+
+        # Missed Call EXPIRED/FAILED without inbound ring charges 0
+        did = MissedCallNumber.objects.create(
+            phone_number="+918047112233",
+            assigned_tenant=self.tenant,
+            is_active=True,
+        )
+        MissedCallVerificationRequest.objects.create(
+            tenant=self.tenant,
+            recipient_phone="+919876511104",
+            assigned_number=did,
+            status=VerificationStatus.EXPIRED,
+            validity_seconds=300,
+            expires_at=timezone.now() - timedelta(minutes=1),
+        )
+
+        wallet.refresh_from_db()
+        self.assertEqual(wallet.reserved_paise, 0)
+        self.assertEqual(wallet.balance_paise, start_bal - expected_total_paise)
+        self.assertEqual(
+            WalletTransaction.objects.filter(
+                tenant=self.tenant, transaction_type=TransactionType.CAPTURE
+            ).count(),
+            4,
+        )
+
+        usage = ReportingService.get_tenant_usage_summary(self.tenant)
+        self.assertEqual(usage["total_spent_paise"], expected_total_paise)
+        activity = ReportingService.get_tenant_transactions(self.tenant, limit=20)
+        by_ch = {row["channel"]: row for row in activity}
+        self.assertEqual(by_ch["SMS"]["charged_paise"], 18)
+        self.assertEqual(by_ch["WHATSAPP"]["charged_paise"], 25)
+        self.assertEqual(by_ch["VOICE"]["charged_paise"], 35)
+        self.assertEqual(by_ch["EMAIL"]["charged_paise"], email_price)
+        self.assertEqual(by_ch["MISSED_CALL"]["charged_paise"], 0)
+
+        csv_out = ReportingService.export_activity_csv(self.tenant)
+        self.assertIn("0.35", csv_out)
+        self.assertIn("0.25", csv_out)
+        self.assertIn("0.18", csv_out)
 
     # =========================================================================
     # 2. Critical Audit: REUSE Rejection & REGENERATE Invariants

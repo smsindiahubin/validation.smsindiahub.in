@@ -792,7 +792,7 @@ class TestCustomerOtpSettingsSprint8(TransactionTestCase):
         otp1.refresh_from_db()
         self.assertEqual(otp1.status, OtpStatus.ACTIVE)
 
-        # 2. Test REJECTED
+        # 2. Test REJECTED (still captures/deducts fallback fee)
         otp2, _, _ = OtpService.create_and_dispatch_otp(
             tenant=self.tenant, application=self.app, recipient="+919999900002", channel=ChannelType.SMS
         )
@@ -807,6 +807,14 @@ class TestCustomerOtpSettingsSprint8(TransactionTestCase):
         self.assertEqual(res_rejected["status"], OtpStatus.REJECTED)
         otp2.refresh_from_db()
         self.assertEqual(otp2.status, OtpStatus.REJECTED)
+        from apps.wallet.models import TransactionType, WalletTransaction
+        self.assertTrue(
+            WalletTransaction.objects.filter(
+                tenant=self.tenant,
+                transaction_type=TransactionType.CAPTURE,
+                reference_id__startswith=f"{otp2.id}:fallback:",
+            ).exists()
+        )
 
         # 3. Test UNKNOWN
         otp3, _, _ = OtpService.create_and_dispatch_otp(

@@ -344,13 +344,13 @@ class ChannelFallbackService:
                 otp_request.status = OtpStatus.REJECTED
                 otp_request.save(update_fields=["status", "updated_at"])
 
-                # Release reservation
-                WalletService.release_reservation(
+                # Deduct/capture fallback service fee even when provider rejects
+                WalletService.capture_reservation(
                     tenant=tenant,
                     amount_paise=estimated_fee_paise,
                     reference_id=reservation_ref,
                     reference_type="OTP_FALLBACK",
-                    description=f"Fallback rejected ({target_channel}): {result.error_code}",
+                    description=f"Fallback dispatch charged ({target_channel}, REJECTED: {result.error_code or 'PROVIDER_REJECTED'})",
                 )
 
             else:  # UNKNOWN

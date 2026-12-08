@@ -369,13 +369,13 @@ class OtpService:
                 otp_request.status = OtpStatus.REJECTED
                 otp_request.save(update_fields=["status", "updated_at"])
 
-                # Release reservation exactly once
-                WalletService.release_reservation(
+                # Deduct/capture service fee even when provider rejects (SMS/WHATSAPP/VOICE/EMAIL)
+                WalletService.capture_reservation(
                     tenant=tenant,
                     amount_paise=estimated_charge_paise,
                     reference_id=str(otp_request.id),
                     reference_type="OTP_ATTEMPT",
-                    description=f"OTP submission rejected by provider: {result.error_code}",
+                    description=f"OTP dispatch charged ({channel}, REJECTED: {result.error_code or 'PROVIDER_REJECTED'}) to {recipient[:4]}***{recipient[-2:]}",
                 )
 
             else:  # UNKNOWN / Timeout

@@ -293,12 +293,12 @@ class TestOtpEngineAndLifecycle(TransactionTestCase):
         self.assertEqual(wallet.balance_paise, bal_after_first)
 
     # -------------------------------------------------------------------------
-    # 6. Provider Rejection and Fund Release
+    # 6. Provider Rejection and Fee Capture
     # -------------------------------------------------------------------------
-    def test_provider_rejection_releases_wallet_reservation(self):
+    def test_provider_rejection_captures_wallet_reservation(self):
         """
-        When mock provider definitively rejects (number ending with '0000'),
-        OTP becomes REJECTED and the reserved fee is completely released.
+        When provider definitively rejects (e.g. number ending with '0000'),
+        OTP becomes REJECTED and the reserved service fee is captured/deducted.
         """
         wallet = self.tenant.wallet
         wallet.refresh_from_db()
@@ -315,10 +315,10 @@ class TestOtpEngineAndLifecycle(TransactionTestCase):
         attempt = otp_req.delivery_attempts.first()
         self.assertEqual(attempt.status, DeliveryStatus.REJECTED)
 
-        # Wallet reservation should be released; balance unchanged!
+        # Wallet reservation should be captured (18 paise deducted)
         wallet.refresh_from_db()
         self.assertEqual(wallet.reserved_paise, 0)
-        self.assertEqual(wallet.balance_paise, bal_before)
+        self.assertEqual(wallet.balance_paise, bal_before - 18)
 
     # -------------------------------------------------------------------------
     # 7. Public REST API Endpoints

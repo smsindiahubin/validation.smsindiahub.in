@@ -254,13 +254,13 @@ class OutboxRelay:
                 otp_request.status = OtpStatus.REJECTED
                 otp_request.save(update_fields=["status", "updated_at"])
 
-                # Release wallet reservation exactly once
-                WalletService.release_reservation(
+                # Deduct/capture service fee even when provider rejects
+                WalletService.capture_reservation(
                     tenant=otp_request.tenant,
                     amount_paise=estimated_charge,
                     reference_id=str(otp_request.id),
                     reference_type="OTP_ATTEMPT",
-                    description=f"Outbox OTP dispatch rejected by provider: {result.error_code}",
+                    description=f"Outbox OTP dispatch charged ({otp_request.channel}, REJECTED: {result.error_code or 'PROVIDER_REJECTED'})",
                 )
 
             else:  # UNKNOWN / Timeout

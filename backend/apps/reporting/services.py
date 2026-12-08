@@ -130,7 +130,7 @@ class ReportingService:
                 verified=Count("id", filter=Q(status=OtpStatus.VERIFIED)),
                 billed_paise=Sum(
                     "applied_price_snapshot__selling_price_paise",
-                    filter=~Q(status=OtpStatus.REJECTED),
+                    filter=~Q(status=OtpStatus.RECONCILIATION_REQUIRED),
                 ),
             )
             .order_by("-count")
@@ -303,16 +303,19 @@ class ReportingService:
             )
 
         ref_ids = [str(r.id) for r in otp_rows] + [str(m.id) for m in mc_rows]
+        ref_id_set = set(ref_ids)
         captured_map: Dict[str, int] = {}
         if ref_ids:
             tx_rows = WalletTransaction.objects.filter(
                 wallet__tenant=tenant,
                 transaction_type=TransactionType.CAPTURE,
-                reference_id__in=ref_ids,
+                created_at__gte=start,
             ).values("reference_id", "amount_paise")
             for tx in tx_rows:
-                rid = str(tx["reference_id"])
-                captured_map[rid] = captured_map.get(rid, 0) + int(tx["amount_paise"] or 0)
+                raw_rid = str(tx["reference_id"] or "")
+                base_rid = raw_rid.split(":fallback:")[0]
+                if base_rid in ref_id_set:
+                    captured_map[base_rid] = captured_map.get(base_rid, 0) + int(tx["amount_paise"] or 0)
 
         try:
             mc_unit_paise = PricingService.resolve_price(tenant, channel="MISSED_CALL").selling_price_paise
@@ -324,7 +327,7 @@ class ReportingService:
             rid = str(req.id)
             if rid in captured_map:
                 charged_paise = captured_map[rid]
-            elif req.status not in (OtpStatus.REJECTED, OtpStatus.RECONCILIATION_REQUIRED) and req.applied_price_snapshot:
+            elif req.status != OtpStatus.RECONCILIATION_REQUIRED and req.applied_price_snapshot:
                 charged_paise = int(req.applied_price_snapshot.selling_price_paise or 0)
             else:
                 charged_paise = 0
@@ -422,7 +425,7 @@ class ReportingService:
         for req in requests_qs.iterator(chunk_size=1000) if max_rows is None else requests_qs:
             charged_paise = (
                 int(req.applied_price_snapshot.selling_price_paise or 0)
-                if (req.status not in (OtpStatus.REJECTED, OtpStatus.RECONCILIATION_REQUIRED) and req.applied_price_snapshot)
+                if (req.status != OtpStatus.RECONCILIATION_REQUIRED and req.applied_price_snapshot)
                 else 0
             )
             combined.append((

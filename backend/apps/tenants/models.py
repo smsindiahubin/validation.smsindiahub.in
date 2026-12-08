@@ -158,10 +158,14 @@ class Tenant(TimeStampedModel):
             if old_tenant and old_tenant.id != self.id and old_tenant.assigned_missed_call_number == num:
                 old_tenant.assigned_missed_call_number = ""
                 old_tenant.save(update_fields=["assigned_missed_call_number", "updated_at"])
+            was_reassigned = m_obj.assigned_tenant_id != self.id
             m_obj.assigned_tenant = self
             m_obj.is_active = True
-            m_obj.assigned_at = timezone.now()
-            m_obj.save(update_fields=["assigned_tenant", "is_active", "assigned_at", "updated_at"])
+            update_fields = ["assigned_tenant", "is_active", "updated_at"]
+            if was_reassigned or m_obj.assigned_at is None:
+                m_obj.assigned_at = timezone.now()
+                update_fields.append("assigned_at")
+            m_obj.save(update_fields=update_fields)
         else:
             MissedCallNumber.objects.filter(assigned_tenant=self).update(
                 assigned_tenant=None,

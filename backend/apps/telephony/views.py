@@ -428,9 +428,12 @@ def _process_inbound_missed_call(
             raw_data.get("DateTime") or raw_data.get("datetime") or raw_data.get("time") or ""
         ).strip()
         explicit_id = raw_data.get("provider_call_id") or raw_data.get("call_uuid") or raw_data.get("call_id")
+        has_time_precision = bool(event_time) and (
+            ":" in event_time or (len(event_time) > 10 and any(ch.isdigit() for ch in event_time[10:]))
+        )
         if explicit_id:
             call_id = str(explicit_id).strip()
-        elif event_time and expected_tenant is None:
+        elif has_time_precision and expected_tenant is None:
             digest = hashlib.sha256(
                 f"{normalize_phone(called_raw)}|{normalize_phone(caller_raw)}|{event_time}".encode("utf-8")
             ).hexdigest()[:24]

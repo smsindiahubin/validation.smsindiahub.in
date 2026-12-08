@@ -381,8 +381,8 @@ export default function Home() {
           template_name: cur.template_id.trim(),
           category: cur.category || "OTP",
           voice_lang: cur.voice_lang || "en-IN",
-          voice_gender: cur.voice_gender || "FEMALE",
-          speech_rate: cur.speech_rate || "SLOW",
+          voice_gender: "FEMALE",
+          speech_rate: "SLOW",
           repeat_count: cur.repeat_count ?? 2,
           template_body: cur.template_body,
         };
@@ -6545,7 +6545,7 @@ export default function Home() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <div>
                           <label className="text-slate-600 font-medium block mb-1">
                             TTS Language
@@ -6563,42 +6563,6 @@ export default function Home() {
                             <option value="en-IN">en-IN (English India)</option>
                             <option value="hi-IN">hi-IN (Hindi India)</option>
                             <option value="en-US">en-US (English US)</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="text-slate-600 font-medium block mb-1">
-                            Voice Profile
-                          </label>
-                          <select
-                            value={activeTemplate.voice_gender || "FEMALE"}
-                            onChange={(e) =>
-                              updateCurrentTemplateField(
-                                "voice_gender",
-                                e.target.value,
-                              )
-                            }
-                            className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-purple-600 focus:bg-white"
-                          >
-                            <option value="FEMALE">Neural Female (Supported)</option>
-                            <option value="MALE">Neural Male (Plan-Dependent)</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="text-slate-600 font-medium block mb-1">
-                            Speech Rate
-                          </label>
-                          <select
-                            value={activeTemplate.speech_rate || "SLOW"}
-                            onChange={(e) =>
-                              updateCurrentTemplateField(
-                                "speech_rate",
-                                e.target.value,
-                              )
-                            }
-                            className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-purple-600 focus:bg-white"
-                          >
-                            <option value="SLOW">Slow (Clear 5-Comma Pauses)</option>
-                            <option value="NORMAL">Normal (Quick 1-Comma Pauses)</option>
                           </select>
                         </div>
                         <div>
@@ -6719,11 +6683,7 @@ export default function Home() {
                           activeTemplate.template_body.match(/\{\{OTP\}\}/g) ||
                           []
                         ).length;
-                        const perOtpExpanded =
-                          (activeTemplate.speech_rate || "SLOW").toUpperCase() ===
-                          "NORMAL"
-                            ? 11
-                            : 31;
+                        const perOtpExpanded = 31;
                         const expandedLen =
                           activeTemplate.template_body.replace(/\{\{OTP\}\}/g, "")
                             .length +
@@ -6868,7 +6828,7 @@ export default function Home() {
                               typeof window !== "undefined"
                                 ? window.location.origin
                                 : "https://validation.smsindiahub.in";
-                            const webhookUrl = `${origin}/api/v1/telephony/missed-call/webhook/?who=%who&ChannelID=%channel&Circle=%circle&Operator=%operator&DateTime=%time`;
+                            const webhookUrl = `${origin}/api/v1/telephony/missed-call/webhook/?secret=YOUR_MISSED_CALL_WEBHOOK_SECRET&who=%who&ChannelID=%channel&Circle=%circle&Operator=%operator&DateTime=%time`;
                             const assignedDid =
                               assignedNumber?.phone_number ||
                               currentUser?.assigned_missed_call_number;
@@ -6926,6 +6886,14 @@ export default function Home() {
                                     <strong>%time</strong> = Call DateTime
                                   </span>
                                 </div>
+                                <p className="text-[11px] text-teal-900/80">
+                                  Replace{" "}
+                                  <code className="font-mono font-semibold">
+                                    YOUR_MISSED_CALL_WEBHOOK_SECRET
+                                  </code>{" "}
+                                  with your configured webhook secret before
+                                  saving in the carrier portal.
+                                </p>
                               </div>
                             );
                           })()}
@@ -7505,16 +7473,7 @@ export default function Home() {
                         <div className="bg-slate-50 p-3.5 space-y-2">
                           <div className="flex flex-wrap gap-1.5 text-[10px] font-mono">
                             <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-                              Voice:{" "}
-                              <strong>
-                                {activeTemplate.voice_gender || "FEMALE"}
-                              </strong>
-                            </span>
-                            <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-                              Pace:{" "}
-                              <strong>
-                                {activeTemplate.speech_rate || "SLOW"}
-                              </strong>
+                              Voice: <strong>Neural IVR</strong>
                             </span>
                             <span className="px-2 py-0.5 rounded bg-purple-50 border border-purple-200 text-purple-800">
                               Repeat:{" "}
@@ -8855,7 +8814,7 @@ export default function Home() {
                     typeof window !== "undefined"
                       ? window.location.origin
                       : "https://validation.smsindiahub.in";
-                  const webhookUrl = `${origin}/api/v1/telephony/missed-call/webhook/?secret=YOUR_MISSED_CALL_WEBHOOK_SECRET&who=%who&ChannelID=%channel&Circle=%circle&Operator=%operator&DateTime=%datestampyyyyMMdd`;
+                  const webhookUrl = `${origin}/api/v1/telephony/missed-call/webhook/?secret=YOUR_MISSED_CALL_WEBHOOK_SECRET&who=%who&ChannelID=%channel&Circle=%circle&Operator=%operator&DateTime=%time`;
                   return (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 bg-white border border-teal-200 rounded-lg px-3 py-2">

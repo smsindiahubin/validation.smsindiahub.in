@@ -573,6 +573,32 @@ class TestNotificationsTrafficForgotPasswordAndSecurity(TestCase):
         self.assertEqual(new_ev["circle"], "Kerala")
         self.assertEqual(new_ev["operator"], "")
 
+        # Re-saving same tenant via sync_missed_call_number must preserve assigned_at and earlier events
+        self.tenant_b.sync_missed_call_number()
+        rec_b_after_resave = self.client.get("/api/v1/telephony/missed-call/records/")
+        self.assertEqual(rec_b_after_resave.status_code, 200)
+        self.assertIn(
+            "919800001111",
+            [e["caller_number"] for e in rec_b_after_resave.data["data"]["inbound_events"]],
+        )
+
+        # Two repeat calls from the same caller with date-only DateTime must BOTH persist
+        self.client.force_authenticate(user=None)
+        r_date_1 = self.client.get(
+            "/api/v1/telephony/missed-call/webhook/"
+            "?who=919800002222&ChannelID=8047771111&Circle=MP&Operator=JIO&DateTime=20261208"
+        )
+        r_date_2 = self.client.get(
+            "/api/v1/telephony/missed-call/webhook/"
+            "?who=919800002222&ChannelID=8047771111&Circle=MP&Operator=JIO&DateTime=20261208"
+        )
+        self.assertEqual(r_date_1.status_code, 200)
+        self.assertEqual(r_date_2.status_code, 200)
+        self.client.force_authenticate(user=self.user_b)
+        rec_b_repeat = self.client.get("/api/v1/telephony/missed-call/records/")
+        repeat_callers = [e["caller_number"] for e in rec_b_repeat.data["data"]["inbound_events"]]
+        self.assertEqual(repeat_callers.count("919800002222"), 2)
+
     def test_primary_and_fallback_channel_priority_routing(self):
         from apps.otp.models import OtpPolicy
 

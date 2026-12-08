@@ -210,6 +210,34 @@ export default function Home() {
     }));
   };
 
+  const applyVoiceRepeatCount = (script: string, repeatCount: number): string => {
+    const cleanedBase = (script || "")
+      .replace(/(?:\s*,\s*repeating again\s*\{\{OTP\}\})+/gi, "")
+      .trimEnd();
+    const base = cleanedBase || "HI your One time password is {{OTP}}";
+    if (repeatCount <= 1) return base;
+    const suffix = Array.from(
+      { length: Math.min(2, repeatCount - 1) },
+      () => ", repeating again {{OTP}}",
+    ).join("");
+    return `${base}${suffix}`;
+  };
+
+  const handleVoiceRepeatCountChange = (nextRepeatCount: number) => {
+    setTemplateSaveError(null);
+    setServiceTemplates((prev) => ({
+      ...prev,
+      VOICE: {
+        ...prev.VOICE,
+        repeat_count: nextRepeatCount,
+        template_body: applyVoiceRepeatCount(
+          prev.VOICE.template_body,
+          nextRepeatCount,
+        ),
+      },
+    }));
+  };
+
   const handleSaveCurrentTemplate = async () => {
     const cur = serviceTemplates[selectedService];
     setTemplateSaveError(null);
@@ -6551,8 +6579,8 @@ export default function Home() {
                             }
                             className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-purple-600 focus:bg-white"
                           >
-                            <option value="FEMALE">Neural Female</option>
-                            <option value="MALE">Neural Male</option>
+                            <option value="FEMALE">Neural Female (Supported)</option>
+                            <option value="MALE">Neural Male (Plan-Dependent)</option>
                           </select>
                         </div>
                         <div>
@@ -6569,8 +6597,8 @@ export default function Home() {
                             }
                             className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-purple-600 focus:bg-white"
                           >
-                            <option value="SLOW">Slow (Clear Digits)</option>
-                            <option value="NORMAL">Normal</option>
+                            <option value="SLOW">Slow (Clear 5-Comma Pauses)</option>
+                            <option value="NORMAL">Normal (Quick 1-Comma Pauses)</option>
                           </select>
                         </div>
                         <div>
@@ -6580,15 +6608,14 @@ export default function Home() {
                           <select
                             value={String(activeTemplate.repeat_count ?? 2)}
                             onChange={(e) =>
-                              updateCurrentTemplateField(
-                                "repeat_count",
+                              handleVoiceRepeatCountChange(
                                 Number(e.target.value),
                               )
                             }
                             className="w-full bg-slate-50 border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-purple-600 focus:bg-white"
                           >
                             <option value="1">1x (Speak Once)</option>
-                            <option value="2">2x (Repeat Once)</option>
+                            <option value="2">2x (Add Repeating Again)</option>
                             <option value="3">3x (Repeat Twice)</option>
                           </select>
                         </div>
@@ -6644,19 +6671,25 @@ export default function Home() {
                             onClick={() =>
                               updateCurrentTemplateField(
                                 "template_body",
-                                "Hello. Your SMSIndiaHub verification code is {{OTP}}. Please do not share this code with anyone.",
+                                applyVoiceRepeatCount(
+                                  "HI your One time password is {{OTP}}",
+                                  activeTemplate.repeat_count ?? 2,
+                                ),
                               )
                             }
                             className="px-2 py-1 rounded-md bg-slate-100 hover:bg-purple-50 hover:text-purple-700 text-slate-700 border border-slate-200 text-[11px] font-medium transition-colors cursor-pointer"
                           >
-                            Standard IVR Script
+                            Approved IVR Script
                           </button>
                           <button
                             type="button"
                             onClick={() =>
                               updateCurrentTemplateField(
                                 "template_body",
-                                "{{OTP}} is your one-time security code for SMSIndiaHub login. Valid for 5 minutes.",
+                                applyVoiceRepeatCount(
+                                  "{{OTP}} is your one-time security code for SMSIndiaHub login. Valid for 5 minutes.",
+                                  activeTemplate.repeat_count ?? 2,
+                                ),
                               )
                             }
                             className="px-2 py-1 rounded-md bg-slate-100 hover:bg-purple-50 hover:text-purple-700 text-slate-700 border border-slate-200 text-[11px] font-medium transition-colors cursor-pointer"
@@ -6668,7 +6701,10 @@ export default function Home() {
                             onClick={() =>
                               updateCurrentTemplateField(
                                 "template_body",
-                                "Thank you for choosing SMSIndiaHub. Enter this verification code to continue: {{OTP}}",
+                                applyVoiceRepeatCount(
+                                  "Thank you for choosing SMSIndiaHub. Enter this verification code to continue: {{OTP}}",
+                                  activeTemplate.repeat_count ?? 2,
+                                ),
                               )
                             }
                             className="px-2 py-1 rounded-md bg-slate-100 hover:bg-purple-50 hover:text-purple-700 text-slate-700 border border-slate-200 text-[11px] font-medium transition-colors cursor-pointer"
@@ -6678,18 +6714,88 @@ export default function Home() {
                         </div>
                       </div>
 
-                      <div className="p-3 rounded-lg bg-purple-50/70 border border-purple-200 text-[11px] text-slate-700">
-                        <strong className="text-purple-900">
-                          Voice TTS Standard:
-                        </strong>{" "}
-                        <code className="bg-white border border-purple-200 px-1.5 py-0.5 rounded font-mono font-bold text-purple-700">
-                          {"{{OTP}}"}
-                        </code>{" "}
-                        is spoken digit-by-digit cleanly by the IVR engine
-                        (numeric OTPs only) and repeated{" "}
-                        <strong>{activeTemplate.repeat_count ?? 2}x</strong> for
-                        call clarity.
-                      </div>
+                      {(() => {
+                        const otpSlots = (
+                          activeTemplate.template_body.match(/\{\{OTP\}\}/g) ||
+                          []
+                        ).length;
+                        const perOtpExpanded =
+                          (activeTemplate.speech_rate || "SLOW").toUpperCase() ===
+                          "NORMAL"
+                            ? 11
+                            : 31;
+                        const expandedLen =
+                          activeTemplate.template_body.replace(/\{\{OTP\}\}/g, "")
+                            .length +
+                          otpSlots * perOtpExpanded;
+                        const isLongVoiceScript = expandedLen > 160;
+                        return (
+                          <div
+                            className={`p-3.5 rounded-lg border text-[11px] space-y-2 ${
+                              isLongVoiceScript
+                                ? "bg-amber-50/80 border-amber-300 text-slate-800"
+                                : "bg-purple-50/70 border-purple-200 text-slate-700"
+                            }`}
+                          >
+                            <div>
+                              <strong className="text-purple-900">
+                                Voice TTS Standard:
+                              </strong>{" "}
+                              <code className="bg-white border border-purple-200 px-1.5 py-0.5 rounded font-mono font-bold text-purple-700">
+                                {"{{OTP}}"}
+                              </code>{" "}
+                              is spoken digit-by-digit cleanly by the IVR engine
+                              (numeric OTPs only) and repeated{" "}
+                              <strong>
+                                {activeTemplate.repeat_count ?? 2}x
+                              </strong>{" "}
+                              for call clarity.
+                            </div>
+                            <div className="text-slate-600">
+                              <strong>How Repeating Works:</strong> Selecting{" "}
+                              <strong>2x</strong> or <strong>3x</strong> in OTP
+                              Repeat Count automatically adds{" "}
+                              <code className="bg-white border border-purple-200 px-1 py-0.5 rounded font-mono text-purple-800">
+                                , repeating again {"{{OTP}}"}
+                              </code>{" "}
+                              to your script. Ensure this exact repeated wording
+                              (with{" "}
+                              <code className="font-mono text-purple-800">
+                                {"{#var#}"}
+                              </code>{" "}
+                              in each slot) is approved inside your{" "}
+                              <code>voice.smsindiahub.in</code> panel.
+                            </div>
+                            <div
+                              className={`flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t ${
+                                isLongVoiceScript
+                                  ? "border-amber-200 text-amber-900"
+                                  : "border-purple-200/70 text-slate-600"
+                              }`}
+                            >
+                              <span>
+                                <strong>Character Length Warning:</strong>{" "}
+                                Spoken digits expand with pause commas (
+                                <strong>SLOW</strong> = 31 chars / 6-digit OTP,{" "}
+                                <strong>NORMAL</strong> = 11 chars). Keep
+                                expanded TTS text concise (recommended{" "}
+                                <strong>≤ 160 chars</strong>) so carrier TTS
+                                limits do not reject long 2x/3x scripts.
+                              </span>
+                              <span
+                                className={`font-mono font-bold px-2 py-0.5 rounded border ${
+                                  isLongVoiceScript
+                                    ? "bg-amber-100 border-amber-400 text-amber-900"
+                                    : "bg-white border-purple-200 text-purple-800"
+                                }`}
+                              >
+                                Template: {activeTemplate.template_body.length}{" "}
+                                chars • Est. Spoken: {expandedLen} chars
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
 
                       <button
                         onClick={handleSaveCurrentTemplate}
@@ -7438,7 +7544,12 @@ export default function Home() {
                                       )}
                                     </React.Fragment>
                                   ))}
-                                {(activeTemplate.repeat_count ?? 2) > 1 && (
+                                {(activeTemplate.repeat_count ?? 2) > 1 &&
+                                  (
+                                    activeTemplate.template_body.match(
+                                      /\{\{OTP\}\}/g,
+                                    ) || []
+                                  ).length <= 1 && (
                                   <span className="block mt-1.5 text-slate-600 italic">
                                     &ldquo;I repeat, your code is{" "}
                                     <strong className="font-mono font-bold text-purple-800 not-italic">

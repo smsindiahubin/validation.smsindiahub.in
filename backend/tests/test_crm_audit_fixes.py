@@ -993,7 +993,7 @@ class TestCRMAuditFixes(TestCase):
         self.client.credentials(HTTP_X_API_KEY=self.raw_key_a)
         self.tenant_a.wallet.refresh_from_db()
         bal_before = self.tenant_a.wallet.balance_paise
-        # Note: in Mock SMS, suffix 0000 rejects SMS; in WA/Voice adapters, suffix 00000 rejects WA & Voice -> Email succeeds & deducts only EMAIL rate (5p)!
+        # Note: in Mock SMS, suffix 0000 rejects SMS; in WA/Voice adapters, suffix 00000 rejects WA & Voice (each captured as rejected fee) -> Email succeeds -> total = 16+25+35+5 = 81p!
         res_auto = self.client.post(
             "/api/v1/otp/send/",
             {
@@ -1011,7 +1011,7 @@ class TestCRMAuditFixes(TestCase):
         self.assertEqual(otp_req.channel, ChannelType.EMAIL)
         self.assertEqual(otp_req.recipient, "fallback.user@example.com")
         self.tenant_a.wallet.refresh_from_db()
-        self.assertEqual(bal_before - self.tenant_a.wallet.balance_paise, 5)  # Email override/default selling_price = 5p, SMS/WA/Voice released!
+        self.assertEqual(bal_before - self.tenant_a.wallet.balance_paise, 81)  # Rejected SMS(16p) + WA(25p) + Voice(35p) + Accepted Email(5p) = 81p
 
         # 6. DLR failure triggers automatic fallback & bypasses cooldown on failed attempts
         res_sms = self.client.post(

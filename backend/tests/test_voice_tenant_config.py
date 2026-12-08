@@ -120,3 +120,23 @@ class TestVoiceTenantConfigAndDispatch(TransactionTestCase):
         self.assertEqual(attempt.raw_response_redacted["voice_lang"], "hi-IN")
         self.assertEqual(attempt.raw_response_redacted["voice_gender"], "MALE")
         self.assertEqual(attempt.raw_response_redacted["repeat_count"], 3)
+
+        # Verify Speech Rate SLOW vs NORMAL pause formatting
+        from apps.providers.adapters.voice_provider import VoiceProviderAdapter
+
+        self.assertEqual(
+            VoiceProviderAdapter._build_voice_sentence(cfg, "482910", ""),
+            "Namaste! Your login verification code is 4,,,,,8,,,,,2,,,,,9,,,,,1,,,,,0.",
+        )
+        cfg.speech_rate = "NORMAL"
+        self.assertEqual(
+            VoiceProviderAdapter._build_voice_sentence(cfg, "482910", ""),
+            "Namaste! Your login verification code is 4,8,2,9,1,0.",
+        )
+        # When script already contains multiple {{OTP}} slots (e.g. 2x template), do not double-append repeat text
+        cfg.template_body = "HI your One time password is {{OTP}}, repeating again {{OTP}}"
+        cfg.repeat_count = 2
+        cfg.save(update_fields=["speech_rate", "template_body", "repeat_count", "updated_at"])
+        self.tenant.refresh_from_db()
+        spoken_multi = resolve_otp_message_text(self.tenant, "VOICE", "123456")
+        self.assertNotIn("I repeat", spoken_multi)

@@ -51,7 +51,9 @@ class VoiceProviderAdapter(BaseProviderAdapter):
 
     @staticmethod
     def _build_voice_sentence(cfg: Any, otp_code: str, message_text: str) -> str:
-        spoken_otp = ",,,,,".join(list(otp_code)) if otp_code else ""
+        rate = (getattr(cfg, "speech_rate", "SLOW") or "SLOW").strip().upper() if cfg else "SLOW"
+        separator = "," if rate == "NORMAL" else ",,,,,"
+        spoken_otp = separator.join(list(otp_code)) if otp_code else ""
         if cfg and getattr(cfg, "template_body", "") and "{{OTP}}" in cfg.template_body:
             return cfg.template_body.replace("{{OTP}}", spoken_otp or otp_code)
         if otp_code and otp_code in (message_text or ""):

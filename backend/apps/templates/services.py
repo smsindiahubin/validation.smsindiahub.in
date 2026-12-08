@@ -121,9 +121,11 @@ def resolve_otp_message_text(
             if voice_cfg and voice_cfg.is_active and voice_cfg.template_body:
                 spoken_otp = " ".join(list(str(otp_code)))
                 base_script = render_otp_message(voice_cfg.template_body, spoken_otp)
+                otp_slot_count = voice_cfg.template_body.count("{{OTP}}")
                 repeats = max(1, min(3, int(getattr(voice_cfg, "repeat_count", 1) or 1)))
-                if repeats > 1:
-                    repeat_phrase = " ".join(f"I repeat, your code is {spoken_otp}." for _ in range(repeats - 1))
+                if repeats > 1 and otp_slot_count < repeats:
+                    remaining_repeats = repeats - max(1, otp_slot_count)
+                    repeat_phrase = " ".join(f"I repeat, your code is {spoken_otp}." for _ in range(remaining_repeats))
                     return f"{base_script} {repeat_phrase}"
                 return base_script
         except Exception:

@@ -234,8 +234,11 @@ class TestMissedCallAndSendGrid(TransactionTestCase):
         self.assertEqual(res2.status_code, 200)
         self.assertIn("Duplicate", res2.data["message"])
 
-    def test_expired_request_does_not_verify(self):
-        """Verifies that an expired request is NOT verified by a late call."""
+    def test_expired_request_does_not_verify_and_direct_call_auto_verifies(self):
+        """
+        Verifies that an expired API request itself is NOT mutated to VERIFIED,
+        while the inbound call is still auto-verified as a new lead (zero leads missed).
+        """
         past_time = timezone.now() - timedelta(minutes=10)
         req = MissedCallVerificationRequest.objects.create(
             tenant=self.tenant_a,
@@ -246,17 +249,91 @@ class TestMissedCallAndSendGrid(TransactionTestCase):
             expires_at=past_time,
         )
 
+        call_uuid = f"LATE-CALL-{uuid.uuid4().hex[:8]}"
         webhook_payload = {
             "called_number": self.number_a.phone_number,
             "caller_number": "+919123456789",
-            "provider_call_id": f"LATE-CALL-{uuid.uuid4().hex[:8]}",
+            "provider_call_id": call_uuid,
         }
         res = self.client.post("/api/v1/telephony/missed-call/webhook/", webhook_payload, format="json")
         self.assertEqual(res.status_code, 200)
-        self.assertFalse(res.data["verified"])
+        self.assertTrue(res.data["verified"])
+        self.assertNotEqual(res.data["verification_request_id"], str(req.id))
 
         req.refresh_from_db()
         self.assertNotEqual(req.status, VerificationStatus.VERIFIED)
+        event = InboundCallEvent.objects.get(provider_call_id=call_uuid)
+        self.assertIsNotNone(event.verification_request_id)
+        self.assertEqual(event.verification_request.status, VerificationStatus.VERIFIED)
+
+    def test_direct_inbound_call_verifies_and_deducts_wallet_when_priced(self):
+        """
+        Verifies that each direct inbound missed call marks VERIFIED in records,
+        deducts MISSED_CALL price when wallet has funds, and never drops leads if balance is zero.
+        """
+        from apps.pricing.models import ChannelType, ServicePrice
+        from apps.wallet.models import TransactionType, WalletTransaction
+        from apps.wallet.services import WalletService
+
+        ServicePrice.objects.create(
+            tenant=self.tenant_a,
+            channel=ChannelType.MISSED_CALL,
+            route="DEFAULT",
+            purchase_price_paise=10,
+            selling_price_paise=25,
+            is_active=True,
+        )
+        WalletService.credit_wallet(
+            tenant=self.tenant_a,
+            amount_paise=100,
+            reference_id=f"mc-topup-{uuid.uuid4().hex[:6]}",
+            reference_type="ADMIN_TOPUP",
+            description="Missed call test balance",
+        )
+
+        # Call 1: deducts 25p and marks VERIFIED
+        res1 = self.client.post(
+            "/api/v1/telephony/missed-call/webhook/",
+            {
+                "called_number": self.number_a.phone_number,
+                "caller_number": "+919893085852",
+                "provider_call_id": f"DIRECT-MC-1-{uuid.uuid4().hex[:6]}",
+            },
+            format="json",
+        )
+        self.assertEqual(res1.status_code, 200)
+        self.assertTrue(res1.data["verified"])
+        self.assertEqual(res1.data["charged_paise"], 25)
+
+        self.tenant_a.wallet.refresh_from_db()
+        self.assertEqual(self.tenant_a.wallet.balance_paise, 75)
+        self.assertEqual(
+            WalletTransaction.objects.filter(
+                tenant=self.tenant_a,
+                transaction_type=TransactionType.CAPTURE,
+                reference_type="MISSED_CALL_VERIFICATION",
+            ).count(),
+            1,
+        )
+
+        # Call on Tenant B with zero balance: lead STILL saves as VERIFIED (not dropped)
+        res_b = self.client.post(
+            "/api/v1/telephony/missed-call/webhook/",
+            {
+                "called_number": self.number_b.phone_number,
+                "caller_number": "+919109992291",
+                "provider_call_id": f"DIRECT-MC-ZERO-{uuid.uuid4().hex[:6]}",
+            },
+            format="json",
+        )
+        self.assertEqual(res_b.status_code, 200)
+        self.assertTrue(res_b.data["verified"])
+        self.assertEqual(res_b.data["charged_paise"], 0)
+
+        self.client.force_authenticate(user=self.customer_a)
+        rec_a = self.client.get("/api/v1/telephony/missed-call/records/")
+        self.assertEqual(rec_a.status_code, 200)
+        self.assertTrue(all(ev["verified"] for ev in rec_a.data["data"]["inbound_events"]))
 
     # -------------------------------------------------------------------------
     # PART 3: Admin Telephony Number Management

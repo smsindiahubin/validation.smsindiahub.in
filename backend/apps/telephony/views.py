@@ -14,6 +14,8 @@ from rest_framework.views import APIView
 
 from apps.accounts.authentication import CsrfExemptSessionAuthentication
 from apps.api_keys.authentication import ApiKeyAuthentication
+from apps.pricing.models import ChannelType
+from apps.pricing.services import PricingService
 
 from apps.telephony.models import (
     InboundCallEvent,
@@ -28,6 +30,14 @@ from apps.telephony.serializers import (
     MissedCallVerificationRequestDetailSerializer,
 )
 from apps.tenants.models import Tenant
+from apps.wallet.services import WalletService
+from common.exceptions import (
+    DuplicateTransactionException,
+    InsufficientBalanceException,
+    InvalidTransactionStateException,
+    PriceNotConfiguredException,
+    WalletLockedException,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -385,6 +395,57 @@ def _sanitize_webhook_value(val):
     return val
 
 
+def _charge_verified_missed_call(
+    tenant: Tenant,
+    verification_req: MissedCallVerificationRequest,
+    caller_raw: str,
+    assigned_did: str,
+) -> int:
+    """
+    Deducts the tenant's configured MISSED_CALL rate for a newly verified call.
+    Runs in a nested savepoint so missing pricing or zero balance never drops the lead.
+    """
+    try:
+        price_obj = PricingService.resolve_price(tenant, channel=ChannelType.MISSED_CALL)
+        amount_paise = int(price_obj.selling_price_paise or 0)
+    except PriceNotConfiguredException:
+        return 0
+
+    if amount_paise <= 0:
+        return 0
+
+    ref_id = str(verification_req.id)
+    try:
+        with transaction.atomic():
+            WalletService.reserve_funds(
+                tenant=tenant,
+                amount_paise=amount_paise,
+                reference_id=ref_id,
+                reference_type="MISSED_CALL_VERIFICATION",
+                description=f"Missed Call verification hold for {caller_raw} on {assigned_did}",
+                metadata={"caller_number": caller_raw, "called_number": assigned_did},
+            )
+            WalletService.capture_reservation(
+                tenant=tenant,
+                amount_paise=amount_paise,
+                reference_id=ref_id,
+                reference_type="MISSED_CALL_VERIFICATION",
+                description=f"Missed Call verified charge for {caller_raw} on {assigned_did}",
+                metadata={"caller_number": caller_raw, "called_number": assigned_did},
+            )
+        return amount_paise
+    except DuplicateTransactionException:
+        return amount_paise
+    except (InsufficientBalanceException, WalletLockedException, InvalidTransactionStateException) as exc:
+        logger.warning(
+            "Missed Call %s verified for tenant %s without wallet deduction: %s",
+            ref_id,
+            tenant.id,
+            exc,
+        )
+        return 0
+
+
 def _process_inbound_missed_call(
     raw_data: dict,
     expected_tenant: Optional[Tenant] = None,
@@ -498,7 +559,7 @@ def _process_inbound_missed_call(
         if active_request:
             active_request.status = VerificationStatus.VERIFIED
             active_request.verified_at = now
-            active_request.caller_number = caller_raw
+            active_request.caller_number = caller_raw[:32]
             active_request.call_duration = duration
             active_request.provider_call_id = call_id
             active_request.save(
@@ -519,10 +580,25 @@ def _process_inbound_missed_call(
                 assigned_number.phone_number,
             )
         else:
+            # Auto-verify direct inbound missed calls on the tenant's assigned DID so zero leads are missed
+            matched_request = MissedCallVerificationRequest.objects.create(
+                tenant=tenant,
+                recipient_phone=caller_raw[:32],
+                customer_reference_id="AUTO_INBOUND_CALL",
+                assigned_number=assigned_number,
+                status=VerificationStatus.VERIFIED,
+                validity_seconds=0,
+                expires_at=now,
+                verified_at=now,
+                caller_number=caller_raw[:32],
+                call_duration=duration,
+                provider_call_id=call_id,
+            )
             logger.info(
-                "Inbound call from %s to assigned DID %s logged (no active pending request).",
+                "Inbound call from %s to assigned DID %s auto-verified (Req %s).",
                 caller_raw,
                 assigned_number.phone_number,
+                matched_request.id,
             )
 
         InboundCallEvent.objects.create(
@@ -538,14 +614,22 @@ def _process_inbound_missed_call(
             verification_request=matched_request,
         )
 
+        charged_paise = _charge_verified_missed_call(
+            tenant=tenant,
+            verification_req=matched_request,
+            caller_raw=caller_raw,
+            assigned_did=assigned_number.phone_number,
+        )
+
     return Response(
         {
             "status": "success",
             "verified": bool(matched_request),
+            "charged_paise": charged_paise,
             "assigned_number": assigned_number.phone_number,
             "tenant_id": str(tenant.id),
             "verification_request_id": str(matched_request.id) if matched_request else None,
-            "message": "Call event processed successfully.",
+            "message": "Call event processed and verified successfully.",
         },
         status=status.HTTP_200_OK,
     )

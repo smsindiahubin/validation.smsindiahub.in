@@ -596,8 +596,30 @@ class TestNotificationsTrafficForgotPasswordAndSecurity(TestCase):
         self.assertEqual(r_date_2.status_code, 200)
         self.client.force_authenticate(user=self.user_b)
         rec_b_repeat = self.client.get("/api/v1/telephony/missed-call/records/")
-        repeat_callers = [e["caller_number"] for e in rec_b_repeat.data["data"]["inbound_events"]]
-        self.assertEqual(repeat_callers.count("919800002222"), 2)
+        repeat_events = [e for e in rec_b_repeat.data["data"]["inbound_events"] if e["caller_number"] == "919800002222"]
+        self.assertEqual(len(repeat_events), 2)
+        self.assertTrue(all(ev["verified"] for ev in repeat_events))
+
+        # Backfill helper converts older unlinked InboundCallEvents to VERIFIED without touching wallet
+        import uuid
+        from importlib import import_module
+        from django.apps import apps
+        from apps.telephony.models import InboundCallEvent
+
+        legacy_ev = InboundCallEvent.objects.create(
+            called_number="+918047771111",
+            caller_number="919800003333",
+            provider_call_id=f"LEGACY-{uuid.uuid4().hex[:8]}",
+            provider_name="AIRTEL",
+            call_status="MISSED",
+            is_processed=True,
+            verification_request=None,
+        )
+        mig = import_module("apps.telephony.migrations.0002_verify_existing_inbound_calls")
+        mig.backfill_inbound_calls_as_verified(apps, None)
+        legacy_ev.refresh_from_db()
+        self.assertIsNotNone(legacy_ev.verification_request_id)
+        self.assertEqual(legacy_ev.verification_request.status, "VERIFIED")
 
     def test_primary_and_fallback_channel_priority_routing(self):
         from apps.otp.models import OtpPolicy

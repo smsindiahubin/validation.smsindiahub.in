@@ -33,3 +33,7 @@ if not OTP_ENCRYPTION_KEY or OTP_ENCRYPTION_KEY == "0123456789abcdef0123456789ab
 
 WEBHOOK_REQUIRE_SECRET = env.bool("WEBHOOK_REQUIRE_SECRET", default=True)
 
+# Persistent PostgreSQL connection pooling with pre-use health checks for Gunicorn workers
+DATABASES["default"]["CONN_MAX_AGE"] = env.int("DB_CONN_MAX_AGE", default=60)
+DATABASES["default"]["CONN_HEALTH_CHECKS"] = True
+

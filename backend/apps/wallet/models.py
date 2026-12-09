@@ -235,6 +235,9 @@ class WalletTransaction(models.Model):
                 name="uniq_wallet_ref_tx_type",
             )
         ]
+        indexes = [
+            models.Index(fields=["tenant", "transaction_type", "created_at"]),
+        ]
 
     def save(self, *args, **kwargs):
         if not self._state.adding:

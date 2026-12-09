@@ -2,11 +2,18 @@
 # Keep `docker-compose.yml` for local development databases, and use this file in production:
 #   docker compose -f docker-compose.prod.yml up -d --build
 
+x-default-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "50m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:16-alpine
     container_name: val_prod_postgres
     restart: unless-stopped
+    logging: *default-logging
     env_file:
       - ./backend/.env
     volumes:
@@ -21,6 +28,7 @@ services:
     image: redis:7.2-alpine
     container_name: val_prod_redis
     restart: unless-stopped
+    logging: *default-logging
     command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - prod_redis_data:/data
@@ -36,6 +44,7 @@ services:
       dockerfile: Dockerfile
     container_name: val_prod_backend
     restart: unless-stopped
+    logging: *default-logging
     env_file:
       - ./backend/.env
     environment:
@@ -58,6 +67,7 @@ services:
         NEXT_PUBLIC_BACKEND_URL: http://backend:8000
     container_name: val_prod_frontend
     restart: unless-stopped
+    logging: *default-logging
     environment:
       BACKEND_INTERNAL_URL: http://backend:8000
       NEXT_PUBLIC_BACKEND_URL: http://backend:8000

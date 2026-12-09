@@ -293,6 +293,8 @@ class OtpRequest(models.Model):
         ]
         indexes = [
             models.Index(fields=["tenant", "recipient", "created_at"]),
+            models.Index(fields=["tenant", "created_at"]),
+            models.Index(fields=["tenant", "channel", "created_at"]),
             models.Index(fields=["status", "expires_at"]),
         ]
 

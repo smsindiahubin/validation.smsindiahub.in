@@ -1298,6 +1298,8 @@ class TestCRMAuditFixes(TestCase):
             "assert s.USE_X_FORWARDED_HOST is True; "
             "assert s.DEBUG is False; "
             "assert s.WEBHOOK_REQUIRE_SECRET is True; "
+            "assert s.DATABASES['default']['CONN_MAX_AGE'] == 60; "
+            "assert s.DATABASES['default']['CONN_HEALTH_CHECKS'] is True; "
             "assert 'validation.smsindiahub.in' in s.ALLOWED_HOSTS; "
             "print('PROD_OK')"
         )
@@ -1309,6 +1311,16 @@ class TestCRMAuditFixes(TestCase):
             check=True,
         )
         self.assertIn("PROD_OK", proc.stdout)
+
+        from apps.delivery.models import DeliveryAttempt
+        from apps.wallet.models import WalletTransaction
+
+        otp_idx_fields = [tuple(idx.fields) for idx in OtpRequest._meta.indexes]
+        self.assertIn(("tenant", "created_at"), otp_idx_fields)
+        self.assertIn(("tenant", "channel", "created_at"), otp_idx_fields)
+        wallet_idx_fields = [tuple(idx.fields) for idx in WalletTransaction._meta.indexes]
+        self.assertIn(("tenant", "transaction_type", "created_at"), wallet_idx_fields)
+        self.assertTrue(DeliveryAttempt._meta.get_field("submitted_at").db_index)
 
         rf = RequestFactory()
         with override_settings(TRUSTED_PROXY_IPS=["127.0.0.1", "172.16.0.0/12"]):

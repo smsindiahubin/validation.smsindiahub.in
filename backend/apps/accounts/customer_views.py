@@ -6,6 +6,7 @@ import secrets
 import uuid
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+from typing import Optional
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.signing import BadSignature, SignatureExpired, TimestampSigner
@@ -19,8 +20,8 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from apps.accounts.models import ImpersonationToken, User, UserRole
-from apps.api_keys.models import ApiKey, ApiKeyAction, ApiKeyHistory
+from apps.accounts.models import ApiDemoConfiguration, ImpersonationToken, User, UserRole
+from apps.api_keys.models import ApiKey, ApiKeyAction, ApiKeyHistory, ApiKeyScope
 from apps.api_keys.serializers import ApiKeyHistorySerializer
 from apps.audit.models import AuditAction, AuditLog
 from apps.pricing.models import BillingUnit, ChannelType, ServicePrice
@@ -1808,4 +1809,247 @@ class AdminAlertsSweepView(AdminBasePermissionMixin, APIView):
                 "data": summary,
                 "error": None,
             }
+        )
+
+
+def _evaluate_demo_key_state(api_key: ApiKey):
+    """Validates active, expiry, and tenant lifecycle state for an ApiKey used by API Demo."""
+    if not api_key.is_active or api_key.revoked_at is not None:
+        return False, "The configured API key has been revoked or deactivated. Please save an active key."
+    if api_key.is_expired:
+        return False, "The configured API key has expired. Please save a renewed active key."
+    tenant = api_key.tenant
+    if not tenant.is_active:
+        return False, "The customer account for this API key is inactive."
+    if tenant.is_suspended:
+        return False, "The customer account for this API key is suspended."
+    if tenant.account_renewal_date and timezone.localdate() > tenant.account_renewal_date:
+        return False, "The customer account renewal date has expired."
+    return True, None
+
+
+def _serialize_demo_profile(cfg: Optional[ApiDemoConfiguration]) -> dict:
+    """Returns safe non-secret demo account metadata + live wallet balance."""
+    if not cfg or not cfg.api_key:
+        return {
+            "configured": False,
+            "key_valid": False,
+            "key_error": None,
+            "masked_api_key": "",
+            "key_name": "",
+            "tenant_id": None,
+            "user_name": "",
+            "email": "",
+            "company_name": "",
+            "wallet_balance_inr": "0.00",
+            "wallet_balance_paise": 0,
+            "wallet_reserved_inr": "0.00",
+            "updated_at": None,
+        }
+
+    api_key = cfg.api_key
+    tenant = api_key.tenant
+    key_valid, key_error = _evaluate_demo_key_state(api_key)
+    primary_user = User.objects.filter(tenant=tenant).order_by("created_at").first()
+    wallet = WalletService.get_or_create_wallet(tenant)
+    user_name = ""
+    if primary_user:
+        user_name = f"{primary_user.first_name} {primary_user.last_name}".strip()
+    user_name = user_name or tenant.name or tenant.company_name or ""
+    email = (primary_user.email if primary_user else "") or tenant.contact_email or ""
+
+    return {
+        "configured": True,
+        "key_valid": key_valid,
+        "key_error": key_error,
+        "masked_api_key": f"{api_key.prefix}_••••••••",
+        "key_name": api_key.name,
+        "tenant_id": str(tenant.id),
+        "user_name": user_name,
+        "email": email,
+        "company_name": tenant.company_name or tenant.name,
+        "wallet_balance_inr": f"{wallet.balance_paise / 100:.2f}",
+        "wallet_balance_paise": wallet.balance_paise,
+        "wallet_reserved_inr": f"{wallet.reserved_paise / 100:.2f}",
+        "updated_at": cfg.updated_at.isoformat() if cfg.updated_at else None,
+    }
+
+
+def _get_active_demo_config(required_scope: Optional[str] = None) -> ApiDemoConfiguration:
+    cfg = (
+        ApiDemoConfiguration.objects.select_related("api_key__tenant", "api_key__application")
+        .order_by("-updated_at")
+        .first()
+    )
+    if not cfg or not cfg.api_key:
+        raise ValidationError({"api_key": "No demo API key is configured yet. Paste a valid API key and click Save."})
+    key_valid, key_error = _evaluate_demo_key_state(cfg.api_key)
+    if not key_valid:
+        raise ValidationError({"api_key": key_error})
+    if required_scope and not cfg.api_key.has_scope(required_scope):
+        raise PermissionDenied(f"Configured API key lacks required '{required_scope}' scope.")
+    return cfg
+
+
+class AdminApiDemoConfigView(AdminBasePermissionMixin, APIView):
+    """
+    Super Admin-only endpoint to inspect or bind a customer API key for /api_verification_demo.
+    Never exposes the raw API key secret in responses or frontend storage.
+    """
+
+    def get(self, request):
+        self.check_admin_permission(request)
+        cfg = (
+            ApiDemoConfiguration.objects.select_related("api_key__tenant", "api_key__application")
+            .order_by("-updated_at")
+            .first()
+        )
+        return Response({"status": "success", "data": _serialize_demo_profile(cfg), "error": None})
+
+    def post(self, request):
+        self.check_admin_permission(request)
+        from apps.api_keys.authentication import get_client_ip
+
+        raw_key = str((request.data or {}).get("api_key", "")).strip()
+        if not raw_key or "_" not in raw_key:
+            raise ValidationError({"api_key": "Please enter a valid API key."})
+
+        prefix = raw_key.rsplit("_", 1)[0]
+        api_key = ApiKey.objects.select_related("tenant", "application").filter(prefix=prefix).first()
+        if not api_key or not api_key.verify_secret(raw_key):
+            raise ValidationError({"api_key": "The provided API key is invalid or unrecognized."})
+
+        key_valid, key_error = _evaluate_demo_key_state(api_key)
+        if not key_valid:
+            raise ValidationError({"api_key": key_error})
+
+        with transaction.atomic():
+            ApiDemoConfiguration.objects.all().delete()
+            cfg = ApiDemoConfiguration.objects.create(api_key=api_key, updated_by=request.user)
+            AuditLog.objects.create(
+                tenant=api_key.tenant,
+                actor_email=getattr(request.user, "email", "") or "superadmin",
+                actor_role="SUPER_ADMIN",
+                action=AuditAction.POLICY_UPDATED,
+                resource_type="API_DEMO_CONFIG",
+                resource_id=str(api_key.id),
+                ip_address=get_client_ip(request),
+                details={
+                    "summary": f"Configured API Demo key '{api_key.prefix}...' for {api_key.tenant.company_name or api_key.tenant.name}",
+                    "prefix": api_key.prefix,
+                },
+            )
+
+        return Response(
+            {
+                "status": "success",
+                "message": "Demo API key verified and saved securely.",
+                "data": _serialize_demo_profile(cfg),
+                "error": None,
+            }
+        )
+
+
+class AdminApiDemoOtpSendView(AdminBasePermissionMixin, APIView):
+    """
+    Super Admin-only endpoint to dispatch SMS, WhatsApp, Voice, or Email OTP
+    strictly on the selected channel for the configured demo API key account.
+    """
+
+    DEMO_CHANNELS = (ChannelType.SMS, ChannelType.WHATSAPP, ChannelType.VOICE, ChannelType.EMAIL)
+
+    def post(self, request):
+        self.check_admin_permission(request)
+        from apps.otp.serializers import OtpSendRequestSerializer, OtpSendResponseSerializer
+        from apps.otp.services import OtpService
+
+        cfg = _get_active_demo_config(required_scope=ApiKeyScope.OTP_SEND)
+        tenant = cfg.api_key.tenant
+        application = cfg.api_key.application or tenant.applications.first()
+        if not application:
+            raise ValidationError({"application": "No application is linked to this customer account."})
+
+        serializer = OtpSendRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        chosen_channel = (data.get("channel") or "").strip().upper()
+        if chosen_channel not in self.DEMO_CHANNELS:
+            raise ValidationError({"channel": "Channel must be one of SMS, WHATSAPP, VOICE, or EMAIL."})
+
+        otp_request, _raw_otp, _is_dup = OtpService.create_and_dispatch_otp(
+            tenant=tenant,
+            application=application,
+            recipient=data["recipient"],
+            channel=chosen_channel,
+            auto_fallback=False,
+        )
+
+        latest_attempt = otp_request.delivery_attempts.order_by("-attempt_number").first()
+        resp_data = dict(OtpSendResponseSerializer(otp_request).data)
+        resp_data["delivery_status"] = latest_attempt.status if latest_attempt else otp_request.status
+        resp_data["delivery_error"] = (
+            (latest_attempt.error_message or latest_attempt.error_code)
+            if latest_attempt and (latest_attempt.error_message or latest_attempt.error_code)
+            else ""
+        )
+        resp_data["account"] = _serialize_demo_profile(cfg)
+
+        return Response(
+            {
+                "status": "success",
+                "data": resp_data,
+                "error": None,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class AdminApiDemoOtpVerifyView(AdminBasePermissionMixin, APIView):
+    """
+    Super Admin-only endpoint to verify a submitted OTP code for a specific channel card.
+    """
+
+    def post(self, request):
+        self.check_admin_permission(request)
+        from apps.otp.models import OtpRequest
+        from apps.otp.serializers import OtpVerifyRequestSerializer
+        from apps.otp.services import OtpService
+        from common.exceptions import OtpRequestNotFoundException
+
+        cfg = _get_active_demo_config(required_scope=ApiKeyScope.OTP_VERIFY)
+        tenant = cfg.api_key.tenant
+
+        serializer = OtpVerifyRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        expected_channel = str((request.data or {}).get("channel", "")).strip().upper()
+        if expected_channel:
+            otp_obj = OtpRequest.objects.filter(id=data["request_id"], tenant=tenant).first()
+            if not otp_obj:
+                raise OtpRequestNotFoundException(f"No active OTP request found for ID '{data['request_id']}'.")
+            if otp_obj.channel != expected_channel:
+                raise ValidationError(
+                    {"channel": f"This request belongs to {otp_obj.channel}, not {expected_channel}."}
+                )
+
+        result = OtpService.verify_otp(
+            tenant=tenant,
+            request_id=str(data["request_id"]),
+            candidate_code=data["code"],
+        )
+        result_payload = dict(result)
+        result_payload["verified"] = result.get("status") == "VERIFIED"
+        if expected_channel:
+            result_payload["channel"] = expected_channel
+        result_payload["account"] = _serialize_demo_profile(cfg)
+
+        return Response(
+            {
+                "status": "success",
+                "data": result_payload,
+                "error": None,
+            },
+            status=status.HTTP_200_OK,
         )

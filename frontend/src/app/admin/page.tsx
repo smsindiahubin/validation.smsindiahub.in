@@ -1941,6 +1941,13 @@ export default function AdminPage() {
               </button>
             )}
             <Link
+              href="/api_verification_demo"
+              className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs shadow-xs flex items-center gap-1.5 transition-colors"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              API_DEMO
+            </Link>
+            <Link
               href="/"
               target="_blank"
               className="text-xs font-medium text-slate-600 hover:text-purple-700 border border-slate-200 px-3 py-1.5 rounded-lg hover:bg-slate-50 transition-colors"

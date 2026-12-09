@@ -210,3 +210,31 @@ class PasswordResetOtp(TimeStampedModel):
         verbose_name = "Password Reset OTP"
         verbose_name_plural = "Password Reset OTPs"
         ordering = ["-created_at"]
+
+
+class ApiDemoConfiguration(TimeStampedModel):
+    """
+    Stores the active API key reference linked to the Super Admin-only API Verification Demo page.
+    Stores only the foreign key to ApiKey (never plaintext secrets).
+    """
+
+    api_key = models.ForeignKey(
+        "api_keys.ApiKey",
+        on_delete=models.CASCADE,
+        related_name="demo_configurations",
+    )
+    updated_by = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="updated_api_demo_configs",
+    )
+
+    class Meta:
+        verbose_name = "API Demo Configuration"
+        verbose_name_plural = "API Demo Configurations"
+        ordering = ["-updated_at"]
+
+    def __str__(self):
+        return f"API Demo ({self.api_key.prefix}... -> {self.api_key.tenant.name})"

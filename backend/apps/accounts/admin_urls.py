@@ -1,6 +1,9 @@
 from django.urls import path
 from apps.accounts.customer_views import (
     AdminAlertsSweepView,
+    AdminApiDemoConfigView,
+    AdminApiDemoOtpSendView,
+    AdminApiDemoOtpVerifyView,
     AdminApiKeyHistoryListView,
     AdminCustomerDetailView,
     AdminCustomerImpersonateView,
@@ -26,6 +29,9 @@ urlpatterns = [
     path("recharge-requests/", AdminRechargeRequestListView.as_view(), name="admin-recharge-request-list"),
     path("recharge-requests/<uuid:pk>/action/", AdminRechargeRequestActionView.as_view(), name="admin-recharge-request-action"),
     path("run-alerts/", AdminAlertsSweepView.as_view(), name="admin-run-alerts"),
+    path("demo-config/", AdminApiDemoConfigView.as_view(), name="admin-demo-config"),
+    path("demo-otp/send/", AdminApiDemoOtpSendView.as_view(), name="admin-demo-otp-send"),
+    path("demo-otp/verify/", AdminApiDemoOtpVerifyView.as_view(), name="admin-demo-otp-verify"),
     path("traffic/", AdminTrafficReportView.as_view(), name="admin-traffic-report"),
     path("", AdminCustomerListView.as_view(), name="admin-customer-list"),
     path("<uuid:pk>/", AdminCustomerDetailView.as_view(), name="admin-customer-detail"),

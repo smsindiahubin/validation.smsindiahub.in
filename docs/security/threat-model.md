@@ -4,7 +4,7 @@
 **Brand:** SMSIndiaHub (`https://validation.smsindiahub.in`)  
 **Parent:** Cloud Wireless Technologies (I) Pvt. Ltd.  
 **Standard:** OWASP Top 10 API Security (2023) / NIST SP 800-63B / TRAI DLT Mandates  
-**Status:** Baseline Approved for Sprint 6  
+**Status:** Production Baseline (Multi-Channel + 7 Email Providers)  
 
 ---
 
@@ -14,7 +14,8 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Plaintext OTP Code** | Ephemeral Secret | **NEVER STORED** (Keyed HMAC-SHA256 only) | TLS 1.3 only | 0s (Discarded immediately after dispatch) |
 | **HMAC Digest** | Sensitive | Encrypted at Rest (PostgreSQL AES-256) | TLS 1.3 | Max 15 mins (Purged at 90 days if verified) |
-| **API Keys** | Critical Secret | Scrypt / SHA-256 digest + non-secret prefix | TLS 1.3 | Active until rotated/revoked |
+| **API Keys & Demo Keys** | Critical Secret | SHA-256 digest (`ApiKey`); AES-256-GCM (`ApiDemoConfiguration`) | TLS 1.3 | Active until rotated/revoked |
+| **Provider Secrets (SMS/WA/Voice/7 Email Gateways)** | Critical Secret | AES-256-GCM envelope encryption via `OTP_ENCRYPTION_KEY` (masked in UI) | TLS 1.3 | Active until updated/rotated |
 | **Prepaid Wallet Ledgers** | Financial Record | Append-only PostgreSQL tables + Constraints | TLS 1.3 | **Permanent (Legal retention requirement)** |
 | **Audit Logs** | Compliance Evidence | Immutable PostgreSQL tables | TLS 1.3 | **Permanent (Legal retention requirement)** |
 | **Customer Phone Numbers** | PII / Telecom Target | Masked in logs and API exports (`+9198****3210`) | TLS 1.3 | 90 days operational |
@@ -41,9 +42,11 @@
 3. **Compromised Telecom Provider / Webhook Impersonation:**
    - *Attack Vectors:* Injected fake delivery acknowledgments, replay attacks on callback endpoints.
    - *Mitigations:*
-     - Webhook payload cryptographic signature verification.
-     - Replay protection via provider reference deduplication.
-     - Separation of delivery acknowledgment from OTP verification state.
+     - Webhook shared-secret validation (`WEBHOOK_REQUIRE_SECRET=True` in production).
+     - Replay protection via provider reference deduplication (`provider_reference_id` / inbound event tracking).
+     - Strict SSRF defenses: external WhatsApp URL allowlisting (`omni.smsindiahub.in`, `graph.facebook.com`) and Custom SMTP host validation (`validate_safe_external_hostname`) blocking `localhost`, loopback, private, link-local, metadata (`169.254.169.254`), and reserved IP targets.
+     - HTML escaping and CR/LF header sanitization across all 7 Email OTP providers (`EmailProviderAdapter`).
+     - Redis-backed login brute-force lockout (`5` failures → `30-min` lock) and forgot-password rate limiting.
 
 ---
 
@@ -71,7 +74,7 @@
 4. **API4:2023 Unrestricted Resource Consumption:**
    - Enforced rate limiting, bounded pagination (max 1000 rows), and mandatory prepaid reservation.
 5. **API5:2023 Broken Function Level Authorization:**
-   - Super Admin endpoints (`/api/v1/audit/retention/purge/`, recharge approvals) verify `user.is_super_admin`.
+   - Super Admin endpoints (`/api/v1/audit/retention/purge/`, `/api/v1/admin/customers/demo-*`, recharge approvals) strictly require `is_super_admin` (`IsRootAdminOrSuperAdmin`).
 6. **API8:2023 Security Misconfiguration:**
    - CORS strictly configured; debug mode disabled in production; security headers enabled.
 7. **API9:2023 Improper Inventory Management:**

@@ -43,7 +43,7 @@ When you deploy with Docker Compose, four isolated services run together on your
 | **PostgreSQL 16** | `val_prod_postgres` | `postgres:16-alpine` (Docker Hub) | Internal `5432` *(persistent volume `prod_postgres_data`)* | ACID system of record: tenants, API keys, encrypted provider credentials, OTP hashes, immutable `WalletTransaction` ledger (`select_for_update`), and audit logs. |
 | **Redis 7.2** | `val_prod_redis` | `redis:7.2-alpine` (`--appendonly yes`, volume `prod_redis_data`) | Internal `6379` *(persistent volume `prod_redis_data`)* | Sub-millisecond shared cache across all 4 Gunicorn workers enforcing distributed **login brute-force lockouts (`5` fails → `30 min`)** and **password-reset OTP limits (`5 / 30m` email, `10 / 30m` IP)**. |
 | **Django Backend** | `val_prod_backend` | Custom build from `backend/Dockerfile` (`python:3.12-slim`) | `127.0.0.1:8000` *(private host loopback only)* | Automatically runs `migrate --noinput`, `collectstatic --noinput`, and starts **Gunicorn** (`4` workers, `--timeout 30`, `--forwarded-allow-ips='*'`) + **WhiteNoise** for `/api/*` and `/static/*`. |
-| **Next.js Frontend** | `val_prod_frontend` | Custom multi-stage build from `frontend/Dockerfile` (`node:20-alpine`) | `127.0.0.1:3000` *(private host loopback only)* | Builds optimized `.next` SSR bundle (`BACKEND_INTERNAL_URL=http://backend:8000`) and serves `/` (Customer Developer Portal + API Errors List) and `/admin` (Super Admin CRM). |
+| **Next.js Frontend** | `val_prod_frontend` | Custom multi-stage build from `frontend/Dockerfile` (`node:20-alpine`) | `127.0.0.1:3000` *(private host loopback only)* | Builds optimized `.next` SSR bundle (`BACKEND_INTERNAL_URL=http://backend:8000`) and serves `/` (Customer Developer Portal + API Errors List), `/admin` (Super Admin CRM), and `/api_verification_demo` (Super Admin 4-Channel Live Demo). |
 | **Host Nginx + SSL** | Host Ubuntu service | Ubuntu `nginx` + `certbot` (`deploy/nginx/validation.smsindiahub.in.conf`) | Public **`80` & `443`** | Terminates HTTPS TLS (`validation.smsindiahub.in`), passes `X-Forwarded-For` / `X-Forwarded-Proto`, routes `/api/` & `/static/` to `127.0.0.1:8000`, and `/` & `/admin` to `127.0.0.1:3000`. |
 
 > **Security Isolation:** PostgreSQL (`5432`) and Redis (`6379`) have **no public port bindings**, and Backend (`8000`) + Frontend (`3000`) bind strictly to `127.0.0.1` so only Nginx on HTTPS port `443` is exposed to the internet.
@@ -403,8 +403,8 @@ This repository already ships the production Nginx config at [deploy/nginx/valid
 1. **Firewall & Ports Check:**
    Confirm `ufw status` shows ONLY `22/tcp`, `Nginx Full` (`80`, `443`) open; PostgreSQL (`5432`), Redis (`6379`), Gunicorn (`8000`), and Next.js (`3000`) are **never** exposed publicly.
 2. **Sign In & Verify Portal Routes:**
-   - Open `https://validation.smsindiahub.in/admin` → Sign in with your Super Admin credentials (`info@smsindiahub.in`) → verify Customers, Team Managers, Reports, Alerts, and Pricing load cleanly.
-   - Create/open a customer tenant, log into `https://validation.smsindiahub.in/` as a customer, check **API Errors & Fixes** in the left sidebar, and test 1 live OTP across SMS, WhatsApp, Voice, Email, and Missed Call.
+   - Open `https://validation.smsindiahub.in/admin` → Sign in with your Super Admin credentials (`info@smsindiahub.in`) → verify Customers, Team Managers, Reports, Alerts, Pricing, and the **`API_DEMO`** (`/api_verification_demo`) 4-channel demo page load cleanly.
+   - Create/open a customer tenant, log into `https://validation.smsindiahub.in/` as a customer, check **API Errors & Fixes** in the left sidebar, configure Email OTP (any of the 7 providers: SendGrid, ZeptoMail, Brevo, Resend, Mandrill, Gmail, or Custom SMTP), and verify Missed Call inbound calls appear **VERIFIED** with accurate billing.
 3. **Configure Live Carrier Webhook URLs (Replace Secrets from `backend/.env`):**
    - **SMS DLR Callback URL:**  
      `https://validation.smsindiahub.in/api/v1/delivery/callbacks/smsindiahub/?secret=<YOUR_DLR_WEBHOOK_SECRET>`
@@ -444,7 +444,8 @@ docker stats --no-stream
 docker compose -f docker-compose.prod.yml logs -f backend
 docker compose -f docker-compose.prod.yml logs -f frontend
 
-# Run Django production check
+# Run Django production check & verify migrations after updates
+docker compose -f docker-compose.prod.yml exec backend python manage.py showmigrations --plan | grep '\[ \]' || echo "All migrations applied"
 docker compose -f docker-compose.prod.yml exec backend python manage.py check --deploy
 
 # Clean up old unused Docker images after several updates (never prune volumes!)

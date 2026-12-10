@@ -31,7 +31,7 @@
 | Layer | Technology | Why We Added It & What It Does |
 | :--- | :--- | :--- |
 | **Backend** | **Python / Django 5.1 + DRF + Gunicorn + WhiteNoise** (`backend/`) | Acts as the **authoritative API engine and security boundary**. Enforces API key & session auth, generates/hashes OTPs (`HMAC-SHA256`), encrypts sensitive credentials/keys (`AES-256-GCM`), executes two-phase prepaid wallet reservations (`reserve → capture / release`), orchestrates channel fallback, processes carrier DLR/Missed Call webhooks, serves OpenAPI docs (`/api/docs/`), and powers Super Admin CRM endpoints. |
-| **Frontend** | **Next.js 14.2 + React 18 + TypeScript + Tailwind CSS** (`frontend/`) | Delivers two tailored interfaces: the **Customer Developer Dashboard** (`/`) for API keys, live OTP testing, an **API Errors & Fixes** diagnostic guide, channel credentials/templates, wallet balance/recharges, reports, and missed-call logs; and the **Super Admin CRM** (`/admin`) for tenant provisioning, team managers, custom pricing, wallet adjustments, traffic analytics, and alert sweeps. Also proxies `/api/*` to Django cleanly via `next.config.mjs`. |
+| **Frontend** | **Next.js 14.2 + React 18 + TypeScript + Tailwind CSS** (`frontend/`) | Delivers three tailored interfaces: the **Customer Developer Dashboard** (`/`) for API keys, live OTP testing, an **API Errors & Fixes** diagnostic guide, multi-provider channel credentials/templates with live previews, wallet balance/recharges, reports, and missed-call logs; the **Super Admin CRM** (`/admin`) for tenant provisioning, team managers, custom pricing, wallet adjustments, traffic analytics, and alert sweeps; and the **Super Admin Live API Demo** (`/api_verification_demo`) for live 4-channel client demonstrations. Also proxies `/api/*` to Django cleanly via `next.config.mjs`. |
 | **PostgreSQL** | **PostgreSQL 16** (`postgres`) | Serves as the **durable system of record and concurrency barrier**. Provides ACID transactions and row-level locking (`select_for_update`) so concurrent OTP requests can never overspend a tenant wallet or leave duplicate active OTP codes. Stores immutable wallet ledger entries (`WalletTransaction`), encrypted API keys, audit logs (`AuditLog`), OTP request states, DLT templates, and missed-call DID mappings. |
 | **Redis** | **Redis 7.2** (`redis`) | Provides **sub-millisecond in-memory caching** (`django.core.cache.backends.redis.RedisCache`). Enforces distributed brute-force protection across workers—tracking failed login lockouts (`5` attempts → `30-minute` lockout per email+IP) and password-reset OTP rate limits (`5` / `30 min` per email and `10` / `30 min` per IP)—and acts as `CELERY_RESULT_BACKEND` when async workers are enabled. |
 | **RabbitMQ** | **RabbitMQ 3.13** (`rabbitmq`, dev stack) | Included in `docker-compose.yml` (`5672` AMQP / `15672` Management UI) and wired as `CELERY_BROKER_URL` (`celery[redis,rabbitmq]`) to support **decoupled asynchronous message queuing and background retries** as traffic scales. Currently, HTTP OTP dispatch & fallback run synchronously with persistent `OutboxEvent` / `DeliveryAttempt` tracking and scheduled CLI reconcilers (`reconcile_pending_deliveries`), with RabbitMQ ready whenever dedicated Celery worker processes are attached. |
@@ -44,9 +44,9 @@
 | :--- | :--- | :--- |
 | **SMS OTP** | SMSIndiaHub MT (`https://cloud.smsindiahub.in/api/mt/SendSMS`) | HTTPS `GET` query dispatch with TRAI DLT validation (`Sender ID`, `DLTTemplateId`, `PEId`, `APIKey`), GSM-7 / Unicode segment calculation, and DLR webhook callback auto-fallback. |
 | **WhatsApp OTP** | Omni / Meta Cloud API (`https://omni.smsindiahub.in/v23.0/{phone_number_id}/messages`) | Per-tenant Omni API key, Phone Number ID, WABA ID, language, optional `COPY_CODE` button, custom `{{OTP}}` body, and strict SSRF URL allowlisting (`omni.smsindiahub.in`, `graph.facebook.com`). |
-| **Voice IVR / TTS OTP** | SMSIndiaHub Voice (`https://voice.smsindiahub.in/vb-api/v2/broadcasting`) | Text-to-Speech outbound verification calls (`userId`, `userToken`, `planId`, `language`, `voiceGender`, `speechRate`, `repeat_count`) with automatic pause-comma digit formatting (`1,,,,,2,,,,,3,,,,,4`). |
-| **Email OTP** | SendGrid Web API v3 (`https://api.sendgrid.com/v3/mail/send`) | Isolated per-tenant SendGrid API key, verified `from_email`, optional dynamic template ID (`d-...`), HTML/CRLF injection sanitization, plus fallback support via `authorized_email`. |
-| **Missed Call** | Dedicated DID Inbound Webhook + Simulator | Tenant-isolated assigned DID numbers (`MissedCallNumber`), inbound call tracking (`InboundCallEvent`), verification badges, and authenticated dashboard test simulation (`/api/v1/telephony/missed-call/simulate/`). |
+| **Voice IVR / TTS OTP** | SMSIndiaHub Voice (`https://voice.smsindiahub.in/vb-api/v2/broadcasting`) | Text-to-Speech outbound verification calls (`userId`, `userToken`, `planId`, `language`, `repeat_count`) with pause-comma digit formatting (`1,,,,,2,,,,,3,,,,,4`), configurable spoken script (`{{OTP}}`), and character-length warnings. |
+| **Email OTP (7 Providers)** | SendGrid · Zoho ZeptoMail (`.in`/`.com`) · Brevo · Resend · Mandrill · Gmail · Amazon SES / Custom SMTP | Per-tenant **active gateway selection** with independent encrypted credential/template storage (`provider_profiles`), optional provider template IDs/slugs or direct `##var##` HTML/text body, HTML/CRLF sanitization, Custom SMTP SSRF protection, plus failover via `authorized_email`. |
+| **Missed Call** | Dedicated DID Inbound Webhook + Simulator | Tenant-isolated assigned DID numbers (`MissedCallNumber`), automatic **VERIFIED** inbound call ingestion (`InboundCallEvent`), per-verified-call wallet billing, verification badges, and authenticated dashboard test simulation (`/api/v1/telephony/missed-call/simulate/`). |
 
 ---
 
@@ -55,7 +55,8 @@
 - **Single Unified Integration:** Customers authenticate server-to-server calls via `X-API-Key` (`val_live_<prefix>_<secret>`) with scoped permissions (`otp:send`, `otp:verify`, `reports:read`) and optional per-tenant IP allowlisting (`TenantIpRule`).
 - **Atomic Prepaid Billing:** Every OTP send/fallback snapshots per-tenant channel rates (`ServicePrice`), reserves funds atomically under row lock, captures only on provider `ACCEPTED`, and releases automatically on `REJECTED` or timeout reconciliation.
 - **Policy-Driven Fallback Engine:** Supports automatic failover (`auto_fallback: true`), carrier DLR failure failover (`/api/v1/delivery/callbacks/smsindiahub/`), manual fallback (`/api/v1/otp/fallback/`), zero dual-active codes, preserved abuse attempt counters, and anti-redirection rules.
-- **Notifications & Admin CRM:** Instant transactional emails (via SendGrid / SMTP with Admin `Bcc` replica) for account onboarding, wallet credits/debits, low-balance threshold alerts (`balance <= threshold`), account status actions (`Activate`, `Deactivate`, `Suspend`), password-reset OTPs, and multi-tier renewal alerts (`15d`, `7d`, `0d`, `EXPIRED`).
+- **PostgreSQL & Docker Reliability:** Persistent connection pooling (`DB_CONN_MAX_AGE=60`, `CONN_HEALTH_CHECKS=True`), composite OTP/wallet/delivery reporting indexes, and bounded Docker container log rotation (`max-size: 20m`).
+- **Notifications & Admin CRM:** Instant transactional emails (via SendGrid / SMTP with Admin `Bcc` replica) for account onboarding, wallet credits/debits, low-balance threshold alerts (`balance <= threshold`), account status actions (`Activate`, `Deactivate`, `Suspend`), password-reset OTPs, and multi-tier renewal alerts (`15d`, `7d`, `0d`, `EXPIRED`). Plus an exclusive Super Admin **Live 4-Channel API Demo** (`/api_verification_demo`).
 
 ---
 
@@ -72,7 +73,7 @@ validation_smsindiahub_in/
 │   │   ├── delivery/                 # Fallback engine, DLR webhook, outbox relay & timeout reconciliation
 │   │   ├── otp/                      # Core OTP engine, HMAC hashing, AES-256-GCM crypto, policy APIs
 │   │   ├── pricing/                  # Channel base & per-tenant pricing resolution
-│   │   ├── providers/                # Tenant SMS/WhatsApp/Voice/SendGrid adapters & config views
+│   │   ├── providers/                # Tenant SMS/WhatsApp/Voice & 7-provider Email adapters & config views
 │   │   ├── reporting/                # Usage, delivery, ledger transaction reports & CSV exports
 │   │   ├── telephony/                # Missed Call DID inventory, records, webhook & simulate API
 │   │   ├── templates/                # Multi-service DLT & channel template management
@@ -87,6 +88,7 @@ validation_smsindiahub_in/
 ├── frontend/                         # Next.js 14.2 Developer Portal & Admin CRM
 │   ├── src/app/page.tsx              # Customer Dashboard UI (/)
 │   ├── src/app/admin/page.tsx        # Super Admin CRM UI (/admin)
+│   ├── src/app/api_verification_demo/page.tsx # Super Admin 4-Channel Live Demo (/api_verification_demo)
 │   ├── next.config.mjs               # /api/* rewrite proxy to Django backend
 │   ├── .env.production.example       # Frontend backend-proxy env blueprint
 │   └── Dockerfile                    # Production Next.js container
@@ -145,6 +147,7 @@ npm run dev
 Open:
 - **Customer Portal:** `http://localhost:3000/`
 - **Super Admin CRM:** `http://localhost:3000/admin`
+- **Super Admin API Demo:** `http://localhost:3000/api_verification_demo`
 - **Interactive OpenAPI Swagger Docs:** `http://localhost:3000/api/docs/`
 - **Health Check:** `http://localhost:3000/api/health/`
 
@@ -162,6 +165,9 @@ All server-to-server OTP endpoints use `http://localhost:3000` (local) or `https
 | **Request Status / History** | `GET /api/v1/otp/requests/` · `GET /api/v1/otp/requests/{request_id}/` | `reports:read` |
 | **Wallet Balance & Alerts** | `GET /api/v1/wallet/balance/` · `POST /api/v1/wallet/alert-settings/` | Tenant Auth |
 | **Usage & Delivery Reports** | `GET /api/v1/reports/usage/` · `GET /api/v1/reports/delivery/` · `/export/` | Tenant Auth |
+| **Tenant Email Config (7 Providers)** | `GET/POST /api/v1/providers/email-config/` | Tenant Auth |
+| **Live Multi-Provider Email Dispatch** | `POST /api/v1/providers/email-dispatch/` | Tenant Auth |
+| **Super Admin API Demo Config/Test** | `GET/POST /api/v1/admin/customers/demo-config/` · `POST .../demo-otp/send/` · `.../verify/` | Super Admin |
 | **SMS DLR Webhook** | `GET/POST /api/v1/delivery/callbacks/smsindiahub/` | Webhook Secret |
 | **Missed Call Webhook** | `GET/POST /api/v1/telephony/missed-call/webhook/` | Webhook Secret |
 
@@ -182,7 +188,7 @@ Run from `backend/` (with `DJANGO_SETTINGS_MODULE=config.settings.production` in
 ## 9. Security Model
 
 - **Secrets & Key Separation:** `DJANGO_SECRET_KEY`, `OTP_SECRET_PEPPER`, and `OTP_ENCRYPTION_KEY` (`AES-256-GCM` with per-tenant HKDF context) are strictly separated. `config/settings/production.py` fails closed on startup if dev defaults remain.
-- **API, Brute-Force & Webhook Protection:** Login lockout after `5` failed attempts (`30-minute` lock per email+IP with remaining time reporting), forgot-password rate limiting (`5 / 30 min` per email and `10 / 30 min` per IP + `60s` cooldown), constant-time `SHA-256` API key hashing, tenant suspension/expiry enforcement (`account_renewal_date` & `expires_at`), CIDR-aware `TRUSTED_PROXY_IPS`, SSRF allowlist on external WhatsApp URLs, HMAC secret validation on carrier webhooks (`WEBHOOK_REQUIRE_SECRET=True`), and HTML/CRLF escaping on custom SendGrid emails.
+- **API, Brute-Force & Webhook Protection:** Login lockout after `5` failed attempts (`30-minute` lock per email+IP with remaining time reporting), forgot-password rate limiting (`5 / 30 min` per email and `10 / 30 min` per IP + `60s` cooldown), constant-time `SHA-256` API key hashing, tenant suspension/expiry enforcement (`account_renewal_date` & `expires_at`), CIDR-aware `TRUSTED_PROXY_IPS`, SSRF allowlist on external WhatsApp URLs (`omni.smsindiahub.in`, `graph.facebook.com`) and private/loopback/metadata IP blocking on Custom SMTP hosts (`validate_safe_external_hostname`), HMAC/shared-secret validation on carrier webhooks (`WEBHOOK_REQUIRE_SECRET=True`), AES-256-GCM per-provider credential encryption (`provider_profiles`), and HTML/CRLF escaping across all 7 Email gateways.
 - **Dual-Environment Isolation:** `.gitignore` ignores `.env` and `.env.*` (while keeping `.env.example` and `.env.production.example` tracked), allowing local testing on `localhost` and live deployment on `validation.smsindiahub.in` from the same GitHub repository without leaking or overwriting secrets.
 
 ---
@@ -205,5 +211,5 @@ See the complete step-by-step guide in **[DEPLOYMENT_GUIDE_WALKTHROUGH.md](./DEP
 - [Provider Failover & Reconciliation Runbook](./docs/operations/provider-failover-and-reconciliation.md)
 - [Disaster Recovery & Backup Runbook](./docs/operations/disaster-recovery-and-backup.md)
 - [Incident Response & Key Rotation](./docs/operations/incident-response-and-rotation.md)
-- [Engineering & 10K RPS Rules (v2)](./Validation_SMSIndiaHub_Engineering_and_10K_RPS_Rules_v2.md)
-- [Implementation Plan & API Invariants (v4)](./Validation_SMSIndiaHub_Project_Implementation_Plan_v4.md)
+- [UI Design System](./docs/architecture/ui-design-system.md)
+- [Version Matrix](./docs/architecture/version-matrix.md)

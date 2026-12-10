@@ -18,25 +18,16 @@ To achieve immediate developer trust and high-value customer retention:
 ---
 
 ## 2. Core CRM Navigation & Information Architecture
-The layout follows an enterprise CRM split-view:
-1. **Collapsible High-Density Sidebar:**
-   * **Organization Switcher:** Fast tenant context switching (SuperAdmin $\leftrightarrow$ Reseller $\leftrightarrow$ Customer).
-   * **Telemetry Section:** Real-time throughput graph, active balance chip with low-balance warning badge.
-   * **Core Navigation:**
-     * `Dashboard / Overview` (Activity feeds, delivery conversion gauges, wallet trends).
-     * `API & Credentials` (Scoped keys, IP allowlists, webhook endpoints).
-     * `Ready-to-Test API Console` (Interactive live/mock API tester with live cURL generator).
-     * `OTP Analytics & Logs` (Full-text search, masked recipients, delivery audit logs).
-     * `Wallet & Ledgers` (Transaction history, manual recharge slips, invoice downloads).
-     * `Templates & DLT` (DLT template linter, WhatsApp template sync).
-     * `Settings & White-Label` (Branding, custom domains, notification triggers).
-
-2. **Command Palette (`Ctrl + K` / `Cmd + K`):**
-   * Instant search for Request IDs, Customer accounts, API Keys, and docs.
-
-3. **High-Density Data Tables (TanStack Table):**
-   * Compact row padding, sticky headers, multi-column sorting, date-range filtering, and 1-click CSV/Excel export.
-   * Click-to-copy chips for `request_id`, `recipient`, and `idempotency_key`.
-
-4. **Interactive "Ready-to-Test API" Bench:**
-   * Two-column split layout: Left = Request Builder (channel, template, recipient, parameters); Right = Interactive Terminal (raw JSON response, latency gauge, status pills, copyable code tabs in Python, Node, PHP, cURL, Go).
+The production interface comprises three dedicated Next.js App Router views:
+1. **Customer Developer Portal (`/` — `frontend/src/app/page.tsx`):**
+   * `Overview`: Delivery telemetry, wallet balance summary, active Email provider status banner, and Live Multi-Provider Email Dispatcher.
+   * `Send Test`: Live OTP tester across `SMS`, `WHATSAPP`, `VOICE`, `EMAIL`, and `MISSED_CALL` + Missed Call DID verification table (`VERIFIED` badges).
+   * `Templates`: Per-service credential & template manager with live mobile/inbox previews—including SMS DLT, WhatsApp Omni `{{OTP}}`, Voice IVR/TTS (`repeat_count` + length warnings), Missed Call DID info, and a **7-Provider Email Selector** (SendGrid, Zoho ZeptoMail, Brevo, Resend, Mandrill, Gmail, Amazon SES / Custom SMTP) with Live Email Inbox Preview.
+   * `Routing`: Primary + automatic failover priority matrix (`SMS → WHATSAPP → VOICE → EMAIL`) and live fallback simulator.
+   * `API Keys & IPs`: Scoped `X-API-Key` generation and tenant IP allowlisting.
+   * `API Docs` & `API Errors & Fixes`: Interactive cURL/code examples and searchable error diagnostics.
+   * `Wallet & Reports`: Recharge requests, immutable ledger history, and usage/delivery CSV exports.
+2. **Super Admin CRM (`/admin` — `frontend/src/app/admin/page.tsx`):**
+   * Tenant onboarding, Team Managers, custom channel pricing, wallet adjustments, traffic analytics, Missed Call DID inventory, low-balance/renewal alert sweeps, and quick **`API_DEMO`** launch button.
+3. **Super Admin 4-Channel Live Demo (`/api_verification_demo` — `frontend/src/app/api_verification_demo/page.tsx`):**
+   * Restricted demo console showcasing real-time SMS, WhatsApp, Voice, and Email OTP send + verify flows with live wallet tracking.

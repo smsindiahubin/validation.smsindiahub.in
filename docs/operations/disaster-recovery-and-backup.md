@@ -10,15 +10,14 @@
 
 ## 1. Backup Strategy Architecture
 
-### 1.1 Continuous WAL Archiving & Physical Snapshots
-1. **Daily Full Physical Backup:**
-   - Executed at 02:00 UTC using `pg_basebackup` with LZ4 compression.
-   - Pushed directly to dual-region encrypted object storage (AES-256-GCM).
-2. **Continuous Write-Ahead Log (WAL) Shipping:**
-   - PostgreSQL `archive_mode = on` with `archive_command = 'pgbackrest --stanza=smsindiahub archive-push %p'`.
-   - WAL segments shipped every 60 seconds or upon segment completion.
+### 1.1 Production VPS Snapshots & Enterprise WAL Archiving
+1. **Hostinger VPS Daily Database Backup (Current Production Cron):**
+   - Executed daily at `02:00` via Docker:
+     `docker exec val_prod_postgres pg_dump -U validation_admin validation_smsindiahub -Fc > /var/backups/validation_$(date +%F).dump`
+   - 14-day local retention rotation (`find /var/backups -name "validation_*.dump" -mtime +14 -delete`), paired with Hostinger weekly VPS snapshots.
+2. **Enterprise WAL / PITR Architecture (High-Volume Scale Target):**
+   - Daily physical backup via `pg_basebackup` + continuous `archive_command = 'pgbackrest --stanza=smsindiahub archive-push %p'` to dual-region AES-256-GCM object storage for 30-day PITR.
 3. **Retention & Immutability:**
-   - 30 days of continuous point-in-time recovery (PITR) points.
    - Financial ledger (`wallet_wallettransaction`) and security audit logs (`audit_auditlog`) preserved permanently.
 
 ### 1.2 Verification and Automated Restore Drills
@@ -35,7 +34,15 @@
 
 ---
 
-## 2. Emergency Point-in-Time Recovery (PITR) Execution Procedure
+## 2. Recovery Execution Procedures
+
+### 2.1 Restoring a Hostinger VPS `pg_dump` Backup
+```bash
+docker exec -i val_prod_postgres pg_restore -U validation_admin -d validation_smsindiahub --clean --if-exists < /var/backups/validation_YYYY-MM-DD.dump
+docker compose -f docker-compose.prod.yml exec backend python manage.py check --deploy
+```
+
+### 2.2 Emergency Point-in-Time Recovery (Enterprise PITR)
 
 1. **Step 1: Declare Disaster Incident**
    - Notify On-Call Lead and declare Severity 1 incident.

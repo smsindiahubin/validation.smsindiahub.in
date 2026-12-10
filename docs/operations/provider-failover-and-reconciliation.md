@@ -25,14 +25,14 @@
 When a carrier timeout occurs, the system records `DeliveryStatus.UNKNOWN` rather than blind retry or immediate refund.
 
 ### 2.1 Automated Reconciliation Pipeline
-1. **Periodic Celery Beat Task (`reconcile_in_flight_deliveries`):**
-   - Runs every 60 seconds.
-   - Selects `DeliveryAttempt` records in `UNKNOWN` status aged between 120s and 3,600s.
-2. **Gateway Query Adapter:**
-   - Calls provider status API with `provider_reference_id`.
-   - On `ACCEPTED`: Transitions `DeliveryAttempt` to `ACCEPTED` and triggers wallet capture.
-   - On `REJECTED`: Transitions `DeliveryAttempt` to `REJECTED` and triggers wallet reservation release.
-   - On `NOT_FOUND` after 15 minutes: Definitively cancels attempt and releases wallet reservation.
+1. **Scheduled Production Cron (`reconcile_pending_deliveries`):**
+   - Runs every 10 minutes in production (`*/10 * * * * python manage.py reconcile_pending_deliveries --stale-minutes 10`; optional Celery beat task `reconcile_in_flight_deliveries` when workers are attached).
+   - Selects `DeliveryAttempt` records stuck in `UNKNOWN` status past `--stale-minutes` and resolves or expires orphaned holds safely.
+2. **Gateway Query & Multi-Channel Failover:**
+   - Calls provider status API when supported or marks stale submissions terminal.
+   - On `ACCEPTED`: Captures wallet reservation.
+   - On `REJECTED` / timeout expiration: Releases wallet reservation atomically back to tenant balance.
+   - Multi-channel failover supports `SMS → WHATSAPP → VOICE → EMAIL` (with `EmailProviderAdapter` dispatching across whichever of the 7 Email gateways is active for the tenant).
 
 ### 2.2 Manual Operator Intervention (Mass Provider Outage)
 If an upstream telecom provider suffers a total network collapse:

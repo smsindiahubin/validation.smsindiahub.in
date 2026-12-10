@@ -72,6 +72,158 @@ type ActiveTab =
 
 type ServiceType = "SMS" | "WHATSAPP" | "VOICE" | "EMAIL" | "MISSED_CALL";
 
+type EmailProviderKey =
+  | "SENDGRID"
+  | "ZEPTOMAIL"
+  | "BREVO"
+  | "RESEND"
+  | "MANDRILL"
+  | "GMAIL"
+  | "CUSTOM_SMTP";
+
+interface EmailProviderMeta {
+  key: EmailProviderKey;
+  label: string;
+  shortLabel: string;
+  endpointLabel: (cfg: {
+    provider_region?: string;
+    smtp_host?: string;
+    smtp_port?: number;
+  }) => string;
+  secretLabel: string;
+  secretPlaceholder: string;
+  supportsTemplateId: boolean;
+  supportsTemplateName: boolean;
+  templateLabel: string;
+  templatePlaceholder: string;
+  supportsRegion: boolean;
+  supportsSmtp: boolean;
+  isGmail?: boolean;
+  helperText: string;
+}
+
+const EMAIL_PROVIDERS: EmailProviderMeta[] = [
+  {
+    key: "SENDGRID",
+    label: "SendGrid",
+    shortLabel: "SendGrid",
+    endpointLabel: () => "https://api.sendgrid.com/v3/mail/send",
+    secretLabel: "SendGrid API Key (SG.***)",
+    secretPlaceholder: "Enter SG.*** SendGrid API key",
+    supportsTemplateId: true,
+    supportsTemplateName: true,
+    templateLabel: "SendGrid Dynamic Template ID (Optional)",
+    templatePlaceholder: "d-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx (optional)",
+    supportsRegion: false,
+    supportsSmtp: false,
+    helperText:
+      "Uses SendGrid v3 Dynamic Template when Template ID (d-...) is entered, or sends your ##var## HTML body directly.",
+  },
+  {
+    key: "ZEPTOMAIL",
+    label: "Zoho ZeptoMail",
+    shortLabel: "ZeptoMail",
+    endpointLabel: (cfg) =>
+      `https://api.zeptomail.${cfg.provider_region === "com" ? "com" : "in"}/v1.1/email`,
+    secretLabel: "ZeptoMail Send Mail Token",
+    secretPlaceholder: "Zoho-enczapikey ...",
+    supportsTemplateId: true,
+    supportsTemplateName: false,
+    templateLabel: "ZeptoMail Template Key (Optional)",
+    templatePlaceholder: "Leave blank to send HTML body directly",
+    supportsRegion: true,
+    supportsSmtp: false,
+    helperText:
+      "Built for Indian primary inbox OTP delivery. Leave Template Key blank to send your ##var## HTML email directly.",
+  },
+  {
+    key: "BREVO",
+    label: "Brevo",
+    shortLabel: "Brevo",
+    endpointLabel: () => "https://api.brevo.com/v3/smtp/email",
+    secretLabel: "Brevo API v3 Key (xkeysib-...)",
+    secretPlaceholder: "Enter xkeysib-... API key",
+    supportsTemplateId: true,
+    supportsTemplateName: false,
+    templateLabel: "Brevo Numeric Template ID (Optional)",
+    templatePlaceholder: "e.g. 12 (or leave blank for direct HTML)",
+    supportsRegion: false,
+    supportsSmtp: false,
+    helperText:
+      "Enter a numeric Brevo Template ID (passes OTP param) or leave blank to send your ##var## body directly.",
+  },
+  {
+    key: "RESEND",
+    label: "Resend",
+    shortLabel: "Resend",
+    endpointLabel: () => "https://api.resend.com/emails",
+    secretLabel: "Resend API Key (re_...)",
+    secretPlaceholder: "Enter re_... API key",
+    supportsTemplateId: false,
+    supportsTemplateName: false,
+    templateLabel: "",
+    templatePlaceholder: "",
+    supportsRegion: false,
+    supportsSmtp: false,
+    helperText:
+      "No Template ID needed — Resend sends your Email Subject and ##var## body directly to the user's inbox.",
+  },
+  {
+    key: "MANDRILL",
+    label: "Mailchimp (Mandrill)",
+    shortLabel: "Mandrill",
+    endpointLabel: () => "https://mandrillapp.com/api/1.0/messages/send.json",
+    secretLabel: "Mandrill Transactional API Key",
+    secretPlaceholder: "Enter Mandrill API key",
+    supportsTemplateId: true,
+    supportsTemplateName: false,
+    templateLabel: "Mandrill Template Slug (Optional)",
+    templatePlaceholder: "e.g. otp-login (or leave blank for direct HTML)",
+    supportsRegion: false,
+    supportsSmtp: false,
+    helperText:
+      "Mailchimp Transactional (Mandrill): pass a Template Slug (uses OTP merge var) or leave blank for direct HTML.",
+  },
+  {
+    key: "GMAIL",
+    label: "Gmail",
+    shortLabel: "Gmail",
+    endpointLabel: () => "smtp.gmail.com:587 (STARTTLS)",
+    secretLabel: "Google 16-Character App Password",
+    secretPlaceholder: "xxxx xxxx xxxx xxxx (Google App Password)",
+    supportsTemplateId: false,
+    supportsTemplateName: false,
+    templateLabel: "",
+    templatePlaceholder: "",
+    supportsRegion: false,
+    supportsSmtp: false,
+    isGmail: true,
+    helperText:
+      "Pre-configured for smtp.gmail.com:587 (TLS). Enable 2FA on your Google Account and paste a 16-character App Password.",
+  },
+  {
+    key: "CUSTOM_SMTP",
+    label: "Amazon SES / Custom SMTP",
+    shortLabel: "SES / SMTP",
+    endpointLabel: (cfg) =>
+      `${cfg.smtp_host || "email-smtp.ap-south-1.amazonaws.com"}:${cfg.smtp_port || 587}`,
+    secretLabel: "SMTP Password",
+    secretPlaceholder: "Enter SMTP password",
+    supportsTemplateId: false,
+    supportsTemplateName: false,
+    templateLabel: "",
+    templatePlaceholder: "",
+    supportsRegion: false,
+    supportsSmtp: true,
+    helperText:
+      "Connect Amazon SES (e.g. email-smtp.ap-south-1.amazonaws.com), Mailgun, Postmark, Hostinger, Zoho Mail, or any TLS/SSL SMTP.",
+  },
+];
+
+const getEmailProviderMeta = (key?: string): EmailProviderMeta =>
+  EMAIL_PROVIDERS.find((p) => p.key === (key || "SENDGRID").toUpperCase()) ||
+  EMAIL_PROVIDERS[0];
+
 interface ServiceTemplateConfig {
   channel: ServiceType;
   name: string;
@@ -451,31 +603,66 @@ export default function Home() {
     }
 
     if (selectedService === "EMAIL") {
+      const activeProvMeta = getEmailProviderMeta(sendgridConfig.provider_name);
       if (!sendgridConfig.from_email.trim()) {
         setTemplateSaveError(
-          "Verified From Email address is required for SendGrid.",
+          `Verified From Email address is required for ${activeProvMeta.label}.`,
         );
         return;
       }
-      if (!sendgridConfig.template_id.trim()) {
+      if (
+        activeProvMeta.supportsSmtp &&
+        (!sendgridConfig.smtp_host.trim() || !sendgridConfig.smtp_username.trim())
+      ) {
         setTemplateSaveError(
-          "SendGrid Dynamic Template ID (e.g. d-...) is required.",
+          "SMTP Host and SMTP Username are required for Amazon SES / Custom SMTP.",
         );
         return;
       }
+      const savedProvEntry =
+        (sendgridConfig.saved_providers || {})[activeProvMeta.key] || {};
+      const alreadyHasKey = Boolean(
+        savedProvEntry.configured ||
+          (activeProvMeta.key === sendgridConfig.active_saved_provider &&
+            (emailHasApiKey || sendgridConfig.masked_key)),
+      );
+      if (!alreadyHasKey && !sendgridConfig.api_key.trim()) {
+        setTemplateSaveError(
+          `Please enter your ${activeProvMeta.secretLabel} to activate ${activeProvMeta.label}.`,
+        );
+        return;
+      }
+
       setTemplateSaving(true);
       setTemplateSaveStatus(
-        "Saving SendGrid template & configuration to database...",
+        `Saving ${activeProvMeta.label} Email template & credentials to database...`,
       );
       try {
         const sgPayload: Record<string, any> = {
+          provider_name: activeProvMeta.key,
           template_name:
-            sendgridConfig.template_name.trim() || "SendGrid OTP Email",
-          template_id: sendgridConfig.template_id.trim(),
+            sendgridConfig.template_name.trim() ||
+            `${activeProvMeta.label} OTP Email`,
+          template_id: activeProvMeta.supportsTemplateId
+            ? sendgridConfig.template_id.trim()
+            : "",
           from_email: sendgridConfig.from_email.trim(),
           from_name: sendgridConfig.from_name.trim() || "SMSIndiaHub Auth",
+          subject: sendgridConfig.subject.trim(),
+          reply_to_email: sendgridConfig.reply_to_email.trim(),
           contact_number:
             sendgridConfig.contact_number.trim() || "+91 8305781001",
+          provider_region: sendgridConfig.provider_region || "in",
+          smtp_host: activeProvMeta.isGmail
+            ? "smtp.gmail.com"
+            : sendgridConfig.smtp_host.trim(),
+          smtp_port: activeProvMeta.isGmail
+            ? 587
+            : Number(sendgridConfig.smtp_port || 587),
+          smtp_username: activeProvMeta.isGmail
+            ? sendgridConfig.from_email.trim()
+            : sendgridConfig.smtp_username.trim(),
+          smtp_use_tls: sendgridConfig.smtp_use_tls ?? true,
           is_active: sendgridConfig.is_active ?? true,
         };
         if (sendgridConfig.api_key && sendgridConfig.api_key.trim()) {
@@ -497,19 +684,29 @@ export default function Home() {
           setTemplateSaveError(
             detailMsg ||
               sgData?.error?.message ||
-              "Failed to save SendGrid configuration.",
+              `Failed to save ${activeProvMeta.label} configuration.`,
           );
           return;
         }
         const savedSg = sgData?.data || {};
         setSendgridConfig((prev) => ({
           ...prev,
+          provider_name: (savedSg.provider_name || activeProvMeta.key) as EmailProviderKey,
+          active_saved_provider: (savedSg.provider_name || activeProvMeta.key) as EmailProviderKey,
           api_key: "",
           from_email: savedSg.from_email || prev.from_email,
           from_name: savedSg.from_name || prev.from_name,
-          template_name: savedSg.template_name || prev.template_name,
-          template_id: savedSg.template_id || prev.template_id,
+          template_name: savedSg.template_name ?? prev.template_name,
+          template_id: savedSg.template_id ?? prev.template_id,
+          subject: savedSg.subject ?? prev.subject,
+          reply_to_email: savedSg.reply_to_email ?? prev.reply_to_email,
           contact_number: savedSg.contact_number || prev.contact_number,
+          provider_region: savedSg.provider_region || prev.provider_region,
+          smtp_host: savedSg.smtp_host ?? prev.smtp_host,
+          smtp_port: savedSg.smtp_port ?? prev.smtp_port,
+          smtp_username: savedSg.smtp_username ?? prev.smtp_username,
+          smtp_use_tls: savedSg.smtp_use_tls ?? prev.smtp_use_tls,
+          saved_providers: savedSg.saved_providers || prev.saved_providers,
           masked_key: savedSg.masked_key || prev.masked_key,
           is_configured: Boolean(
             savedSg.has_api_key || prev.is_configured || sgPayload.api_key,
@@ -520,7 +717,7 @@ export default function Home() {
           Boolean(savedSg.has_api_key || emailHasApiKey || sgPayload.api_key),
         );
 
-        // Keep DltTemplate (EMAIL) synced with SendGrid details + body script
+        // Keep DltTemplate (EMAIL) synced with active Email provider details + body script
         const tplSyncRes = await fetch("/api/v1/templates/", {
           method: "POST",
           credentials: "include",
@@ -529,11 +726,14 @@ export default function Home() {
             template_name:
               savedSg.template_name ||
               sendgridConfig.template_name ||
-              "SendGrid Email OTP",
+              `${activeProvMeta.label} Email OTP`,
             sender_header: savedSg.from_email || sendgridConfig.from_email,
-            pe_id: savedSg.from_name || sendgridConfig.from_name || "SENDGRID",
-            category: "SENDGRID",
-            dlt_template_id: savedSg.template_id || sendgridConfig.template_id,
+            pe_id: savedSg.from_name || sendgridConfig.from_name || activeProvMeta.key,
+            category: activeProvMeta.key,
+            dlt_template_id:
+              savedSg.template_id ||
+              sendgridConfig.template_id ||
+              `${activeProvMeta.key.toLowerCase()}_otp`,
             template_body: cur.template_body,
             channel: "EMAIL",
           }),
@@ -543,7 +743,7 @@ export default function Home() {
           setTemplateSaveStatus(null);
           setTemplateSaveError(
             tplErr?.error?.message ||
-              "SendGrid settings saved, but failed syncing Email template body.",
+              `${activeProvMeta.label} settings saved, but failed syncing Email template body.`,
           );
           return;
         }
@@ -553,16 +753,21 @@ export default function Home() {
             ...prev.EMAIL,
             header: savedSg.from_email || sendgridConfig.from_email,
             pe_id: savedSg.from_name || sendgridConfig.from_name,
-            category: "SENDGRID",
-            template_id: savedSg.template_id || sendgridConfig.template_id,
+            category: activeProvMeta.key,
+            template_id:
+              savedSg.template_id ||
+              sendgridConfig.template_id ||
+              prev.EMAIL.template_id,
           },
         }));
-        setTemplateSaveStatus("SendGrid Email OTP template saved to database!");
+        setTemplateSaveStatus(
+          `${activeProvMeta.label} Email OTP configuration saved & activated!`,
+        );
         setTimeout(() => setTemplateSaveStatus(null), 4000);
       } catch {
         setTemplateSaveStatus(null);
         setTemplateSaveError(
-          "Connection error while saving SendGrid template.",
+          `Connection error while saving ${activeProvMeta.label} configuration.`,
         );
       } finally {
         setTemplateSaving(false);
@@ -637,17 +842,47 @@ export default function Home() {
     }
   };
 
-  // Tenant SendGrid Email Configuration State
-  const [sendgridConfig, setSendgridConfig] = useState({
+  // Tenant Multi-Provider Email Configuration State
+  const [sendgridConfig, setSendgridConfig] = useState<{
+    provider_name: EmailProviderKey;
+    active_saved_provider: EmailProviderKey;
+    api_key: string;
+    from_email: string;
+    from_name: string;
+    template_name: string;
+    template_id: string;
+    subject: string;
+    reply_to_email: string;
+    contact_number: string;
+    provider_region: string;
+    smtp_host: string;
+    smtp_port: number;
+    smtp_username: string;
+    smtp_use_tls: boolean;
+    saved_providers: Record<string, any>;
+    is_active: boolean;
+    masked_key: string;
+    is_configured: boolean;
+  }>({
+    provider_name: "SENDGRID",
+    active_saved_provider: "SENDGRID",
     api_key: "",
-    from_email: "abhishek71smsindiahub@gmail.com",
+    from_email: "",
     from_name: "SMSIndiaHub Auth",
     template_name: "SMSINDIAHUB emails",
-    template_id: "d-231f609c79ea48669aff7d4f278d301c",
+    template_id: "",
+    subject: "",
+    reply_to_email: "",
     contact_number: "+91 8305781001",
+    provider_region: "in",
+    smtp_host: "",
+    smtp_port: 587,
+    smtp_username: "",
+    smtp_use_tls: true,
+    saved_providers: {},
     is_active: true,
-    masked_key: "SG.***_config",
-    is_configured: true,
+    masked_key: "",
+    is_configured: false,
   });
   const [sendgridSaveMsg, setSendgridSaveMsg] = useState<{
     type: "success" | "error";
@@ -655,7 +890,38 @@ export default function Home() {
   } | null>(null);
   const [sendgridSaving, setSendgridSaving] = useState(false);
 
-  // Dynamic SendGrid Email Dispatch State
+  const handleSelectEmailProvider = (nextProv: EmailProviderKey) => {
+    setTemplateSaveError(null);
+    setTemplateSaveStatus(null);
+    setSendgridConfig((prev) => {
+      const savedEntry = (prev.saved_providers || {})[nextProv] || {};
+      const isGmail = nextProv === "GMAIL";
+      return {
+        ...prev,
+        provider_name: nextProv,
+        api_key: "",
+        from_email: savedEntry.from_email || prev.from_email || "",
+        from_name: savedEntry.from_name || prev.from_name || "SMSIndiaHub Auth",
+        template_name: savedEntry.template_name || "",
+        template_id: savedEntry.template_id || "",
+        subject: savedEntry.subject ?? prev.subject ?? "",
+        reply_to_email: savedEntry.reply_to_email ?? prev.reply_to_email ?? "",
+        contact_number:
+          savedEntry.contact_number || prev.contact_number || "+91 8305781001",
+        provider_region: savedEntry.provider_region || "in",
+        smtp_host: isGmail
+          ? "smtp.gmail.com"
+          : savedEntry.smtp_host || "",
+        smtp_port: isGmail ? 587 : Number(savedEntry.smtp_port || 587),
+        smtp_username: savedEntry.smtp_username || savedEntry.from_email || "",
+        smtp_use_tls: savedEntry.smtp_use_tls ?? true,
+        masked_key: savedEntry.masked_key || "",
+        is_configured: Boolean(savedEntry.configured),
+      };
+    });
+  };
+
+  // Dynamic Multi-Provider Email Dispatch State
   const [emailRecipients, setEmailRecipients] = useState(
     "abhishek71smsindiahub@gmail.com",
   );
@@ -680,10 +946,18 @@ export default function Home() {
         },
         body: JSON.stringify({
           tenant_id: currentUser?.tenant_id || undefined,
+          provider_name: sendgridConfig.provider_name,
           template_name: sendgridConfig.template_name,
           template_id: sendgridConfig.template_id,
           from_email: sendgridConfig.from_email,
           from_name: sendgridConfig.from_name,
+          subject: sendgridConfig.subject,
+          reply_to_email: sendgridConfig.reply_to_email,
+          provider_region: sendgridConfig.provider_region,
+          smtp_host: sendgridConfig.smtp_host,
+          smtp_port: sendgridConfig.smtp_port,
+          smtp_username: sendgridConfig.smtp_username,
+          smtp_use_tls: sendgridConfig.smtp_use_tls,
           recipients: emailRecipients,
           email_body: emailBodyFormat,
           api_key: sendgridConfig.api_key,
@@ -728,13 +1002,24 @@ export default function Home() {
       if (res.ok) {
         const json = await res.json();
         if (json.data) {
+          const prov = (json.data.provider_name || "SENDGRID") as EmailProviderKey;
           setSendgridConfig({
+            provider_name: prov,
+            active_saved_provider: prov,
             api_key: "",
             from_email: json.data.from_email || "",
             from_name: json.data.from_name || "SMSIndiaHub Auth",
-            template_name: json.data.template_name || "SendGrid OTP Email",
+            template_name: json.data.template_name || "",
             template_id: json.data.template_id || "",
+            subject: json.data.subject || "",
+            reply_to_email: json.data.reply_to_email || "",
             contact_number: json.data.contact_number || "+91 8305781001",
+            provider_region: json.data.provider_region || "in",
+            smtp_host: json.data.smtp_host || "",
+            smtp_port: Number(json.data.smtp_port || 587),
+            smtp_username: json.data.smtp_username || "",
+            smtp_use_tls: json.data.smtp_use_tls ?? true,
+            saved_providers: json.data.saved_providers || {},
             is_active: json.data.is_active ?? true,
             masked_key: json.data.masked_key || "",
             is_configured: Boolean(
@@ -749,7 +1034,7 @@ export default function Home() {
               ...prev.EMAIL,
               header: json.data.from_email || prev.EMAIL.header,
               pe_id: json.data.from_name || prev.EMAIL.pe_id,
-              category: "SENDGRID",
+              category: prov,
               template_id: json.data.template_id || prev.EMAIL.template_id,
             },
           }));
@@ -4316,7 +4601,7 @@ export default function Home() {
                               <div className="w-full bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-[11px] font-semibold text-emerald-700 truncate">
                                 {testChannel === "EMAIL"
                                   ? sendgridConfig.is_configured
-                                    ? `Custom SendGrid (${sendgridConfig.from_email})`
+                                    ? `${getEmailProviderMeta(sendgridConfig.active_saved_provider).shortLabel} (${sendgridConfig.from_email})`
                                     : "Email Fallback Ready"
                                   : (
                                         testChannel === "SMS"
@@ -4639,7 +4924,7 @@ export default function Home() {
                                   : activeDocSvc === "VOICE"
                                     ? "IVR Flow Name"
                                     : activeDocSvc === "EMAIL"
-                                      ? "SendGrid Template ID"
+                                      ? `${getEmailProviderMeta(sendgridConfig.active_saved_provider).shortLabel} Template ID`
                                       : "DLT Template ID"}
                               </span>
                               <span className="font-mono font-bold text-slate-900 break-all">
@@ -5514,10 +5799,10 @@ export default function Home() {
                     },
                     {
                       id: "EMAIL",
-                      title: "SendGrid Email",
+                      title: `${getEmailProviderMeta(sendgridConfig.active_saved_provider).shortLabel} Email`,
                       icon: <Mail className="h-4 w-4 text-blue-600" />,
                       meta: `From: ${sendgridConfig.from_email || "Not configured"}`,
-                      unit: "SendGrid v3",
+                      unit: getEmailProviderMeta(sendgridConfig.active_saved_provider).label,
                     },
                   ].map((ch) => {
                     const isPrimary = fallbackPrimary === ch.id;
@@ -5811,23 +6096,23 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* SendGrid Email Integration Status Banner (Single Source of Truth in Service Templates) */}
+              {/* Active Email Provider Integration Status Banner (Single Source of Truth in Service Templates) */}
               <div className="p-5 rounded-xl bg-white border border-slate-200 shadow-xs space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
                   <div className="flex items-center gap-2">
                     <Mail className="h-5 w-5 text-indigo-600" />
                     <div>
                       <h3 className="text-sm font-bold text-slate-900">
-                        SendGrid Email Channel Integration
+                        Email Channel Integration ({getEmailProviderMeta(sendgridConfig.active_saved_provider).label})
                       </h3>
                       <p className="text-[11px] text-slate-500">
                         From:{" "}
                         <span className="font-mono font-semibold text-slate-700">
                           {sendgridConfig.from_email || "Not set"}
                         </span>{" "}
-                        • Template ID:{" "}
+                        • Endpoint:{" "}
                         <span className="font-mono text-slate-700">
-                          {sendgridConfig.template_id || "—"}
+                          {getEmailProviderMeta(sendgridConfig.active_saved_provider).endpointLabel(sendgridConfig)}
                         </span>
                       </p>
                     </div>
@@ -5846,7 +6131,7 @@ export default function Home() {
                       }}
                       className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-xs cursor-pointer"
                     >
-                      Edit SendGrid Template →
+                      Configure Email Providers →
                     </button>
                   </div>
                 </div>
@@ -5855,11 +6140,12 @@ export default function Home() {
                 <div className="pt-2 space-y-4">
                   <div>
                     <span className="text-xs font-bold text-slate-900 uppercase tracking-wider block">
-                      Live SendGrid Dynamic Email Dispatcher
+                      Live Multi-Provider Email OTP Dispatcher
                     </span>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      Dispatch live OTP emails through your SendGrid template.
-                      Enter multiple email recipients separated by commas.
+                      Dispatch live OTP emails through your active{" "}
+                      <strong>{getEmailProviderMeta(sendgridConfig.active_saved_provider).label}</strong>{" "}
+                      gateway. Enter multiple recipients separated by commas.
                     </p>
                   </div>
 
@@ -5906,8 +6192,8 @@ export default function Home() {
                     >
                       <Send className="h-4 w-4" />
                       {emailDispatchLoading
-                        ? "Dispatching via SendGrid..."
-                        : "Send Dynamic Email / OTP"}
+                        ? `Dispatching via ${getEmailProviderMeta(sendgridConfig.active_saved_provider).shortLabel}...`
+                        : `Send Email OTP via ${getEmailProviderMeta(sendgridConfig.active_saved_provider).shortLabel}`}
                     </button>
 
                     {emailDispatchResult && (
@@ -6085,7 +6371,7 @@ export default function Home() {
                         {selectedService === "VOICE" &&
                           "https://voice.smsindiahub.in/vb-api/v2/broadcasting"}
                         {selectedService === "EMAIL" &&
-                          "https://api.sendgrid.com/v3/mail/send"}
+                          getEmailProviderMeta(sendgridConfig.provider_name).endpointLabel(sendgridConfig)}
                       </code>
                     </div>
                   )}
@@ -6929,69 +7215,242 @@ export default function Home() {
                         </div>
                       </div>
                     </div>
-                  ) : selectedService === "EMAIL" ? (
+                  ) : selectedService === "EMAIL" ? (() => {
+                    const provMeta = getEmailProviderMeta(sendgridConfig.provider_name);
+                    const savedProfile = (sendgridConfig.saved_providers || {})[provMeta.key] || {};
+                    const currentMaskedKey = sendgridConfig.masked_key || savedProfile.masked_key || (sendgridConfig.active_saved_provider === provMeta.key ? emailMaskedKey : "");
+                    const hasSavedKey = Boolean(savedProfile.configured || (sendgridConfig.active_saved_provider === provMeta.key && (emailHasApiKey || sendgridConfig.masked_key)));
+                    return (
                     <div className="space-y-4 text-xs">
+                      {/* 7-Provider Selector Strip */}
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-700">
+                            Select Email Provider (7 Supported Gateways)
+                          </span>
+                          <span className="text-[10px] text-slate-500">
+                            Active Live Gateway:{" "}
+                            <strong className="text-blue-700 font-semibold">
+                              {getEmailProviderMeta(sendgridConfig.active_saved_provider).label}
+                            </strong>
+                            {" "}— saved credentials remain stored per provider when switching.
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+                          {EMAIL_PROVIDERS.map((p) => {
+                            const isSelected = sendgridConfig.provider_name === p.key;
+                            const isSaved = Boolean(sendgridConfig.saved_providers?.[p.key]?.configured);
+                            const isLiveActive = sendgridConfig.active_saved_provider === p.key && sendgridConfig.is_configured;
+                            return (
+                              <button
+                                key={p.key}
+                                type="button"
+                                onClick={() => handleSelectEmailProvider(p.key)}
+                                className={`relative px-2.5 py-2 rounded-lg border text-left transition-all cursor-pointer ${
+                                  isSelected
+                                    ? "bg-blue-600 text-white border-blue-600 shadow-xs"
+                                    : "bg-white text-slate-700 border-slate-200 hover:border-blue-300 hover:bg-blue-50/40"
+                                }`}
+                              >
+                                <div className="font-bold text-[11px] truncate">
+                                  {p.shortLabel}
+                                </div>
+                                <div className="flex items-center gap-1 mt-1">
+                                  {isLiveActive ? (
+                                    <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded ${isSelected ? "bg-emerald-400/25 text-white" : "bg-emerald-50 text-emerald-700 border border-emerald-200"}`}>
+                                      ACTIVE
+                                    </span>
+                                  ) : isSaved ? (
+                                    <span className={`text-[9px] font-mono px-1.5 py-0.2 rounded ${isSelected ? "bg-white/20 text-white" : "bg-slate-100 text-slate-600"}`}>
+                                      SAVED
+                                    </span>
+                                  ) : (
+                                    <span className={`text-[9px] ${isSelected ? "text-blue-100" : "text-slate-400"}`}>
+                                      Configure
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Provider-Specific Configuration Card */}
                       <div className="p-4 rounded-xl bg-blue-50/70 border border-blue-200 space-y-4">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-start justify-between gap-2">
                           <div>
                             <h4 className="font-bold text-blue-950 text-sm flex items-center gap-2">
                               <Mail className="h-4 w-4 text-blue-700" />
-                              SendGrid Email OTP Template Configuration
+                              {provMeta.label} Email OTP Configuration
                             </h4>
                             <p className="text-[11px] text-slate-600 mt-0.5">
-                              Configure your SendGrid Dynamic Template ID,
-                              Verified Sender Email, Brand Name, and SendGrid
-                              API Key (`SG.***`).
+                              {provMeta.helperText}
                             </p>
                           </div>
-                          {(emailHasApiKey || sendgridConfig.masked_key) && (
+                          {hasSavedKey && currentMaskedKey && (
                             <span className="text-[10px] font-mono font-bold text-blue-800 bg-white border border-blue-200 px-2.5 py-0.5 rounded-full">
-                              Saved Key:{" "}
-                              {sendgridConfig.masked_key || emailMaskedKey}
+                              Saved Credential: {currentMaskedKey}
                             </span>
                           )}
                         </div>
 
+                        {provMeta.isGmail && (
+                          <div className="px-3 py-2 rounded-lg bg-white border border-blue-200 text-[11px] text-slate-700 flex items-start gap-2">
+                            <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                            <span>
+                              SMTP host <code className="font-mono text-blue-800 font-semibold">smtp.gmail.com:587</code> (STARTTLS) is pre-configured. Generate a 16-character App Password inside Google Account Security (2-Step Verification required).
+                            </span>
+                          </div>
+                        )}
+
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {provMeta.supportsTemplateName && (
+                            <div>
+                              <label className="text-slate-700 font-medium block mb-1">
+                                SendGrid Template Name
+                              </label>
+                              <input
+                                type="text"
+                                value={sendgridConfig.template_name}
+                                onChange={(e) => {
+                                  setTemplateSaveError(null);
+                                  setSendgridConfig({
+                                    ...sendgridConfig,
+                                    template_name: e.target.value,
+                                  });
+                                }}
+                                placeholder="e.g. SMSINDIAHUB Email OTP"
+                                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-600"
+                              />
+                            </div>
+                          )}
+
+                          {provMeta.supportsTemplateId && (
+                            <div>
+                              <label className="text-slate-700 font-medium block mb-1">
+                                {provMeta.templateLabel}
+                              </label>
+                              <input
+                                type="text"
+                                value={sendgridConfig.template_id}
+                                onChange={(e) => {
+                                  setTemplateSaveError(null);
+                                  setSendgridConfig({
+                                    ...sendgridConfig,
+                                    template_id: e.target.value,
+                                  });
+                                }}
+                                placeholder={provMeta.templatePlaceholder}
+                                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+                              />
+                            </div>
+                          )}
+
+                          {provMeta.supportsRegion && (
+                            <div>
+                              <label className="text-slate-700 font-medium block mb-1">
+                                ZeptoMail Data Center Region
+                              </label>
+                              <select
+                                value={sendgridConfig.provider_region || "in"}
+                                onChange={(e) => {
+                                  setTemplateSaveError(null);
+                                  setSendgridConfig({
+                                    ...sendgridConfig,
+                                    provider_region: e.target.value,
+                                  });
+                                }}
+                                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-600"
+                              >
+                                <option value="in">India (.in — api.zeptomail.in)</option>
+                                <option value="com">Global (.com — api.zeptomail.com)</option>
+                              </select>
+                            </div>
+                          )}
+
+                          {provMeta.supportsSmtp && (
+                            <>
+                              <div>
+                                <label className="text-slate-700 font-medium block mb-1">
+                                  SMTP Host (e.g. Amazon SES / Mailgun / Postmark)
+                                </label>
+                                <input
+                                  type="text"
+                                  value={sendgridConfig.smtp_host}
+                                  onChange={(e) => {
+                                    setTemplateSaveError(null);
+                                    setSendgridConfig({
+                                      ...sendgridConfig,
+                                      smtp_host: e.target.value,
+                                    });
+                                  }}
+                                  placeholder="email-smtp.ap-south-1.amazonaws.com"
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+                                />
+                              </div>
+                              <div>
+                                <label className="text-slate-700 font-medium block mb-1">
+                                  SMTP Port & Encryption
+                                </label>
+                                <div className="flex gap-2">
+                                  <input
+                                    type="number"
+                                    value={sendgridConfig.smtp_port}
+                                    onChange={(e) => {
+                                      setTemplateSaveError(null);
+                                      setSendgridConfig({
+                                        ...sendgridConfig,
+                                        smtp_port: Number(e.target.value) || 587,
+                                      });
+                                    }}
+                                    min={1}
+                                    max={65535}
+                                    className="w-28 bg-white border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+                                  />
+                                  <select
+                                    value={sendgridConfig.smtp_use_tls ? "TLS" : "SSL"}
+                                    onChange={(e) => {
+                                      const useTls = e.target.value === "TLS";
+                                      setSendgridConfig({
+                                        ...sendgridConfig,
+                                        smtp_use_tls: useTls,
+                                        smtp_port: useTls ? 587 : 465,
+                                      });
+                                    }}
+                                    className="flex-1 bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-600"
+                                  >
+                                    <option value="TLS">STARTTLS (Port 587)</option>
+                                    <option value="SSL">Implicit SSL/TLS (Port 465)</option>
+                                  </select>
+                                </div>
+                              </div>
+                              <div>
+                                <label className="text-slate-700 font-medium block mb-1">
+                                  SMTP Username
+                                </label>
+                                <input
+                                  type="text"
+                                  value={sendgridConfig.smtp_username}
+                                  onChange={(e) => {
+                                    setTemplateSaveError(null);
+                                    setSendgridConfig({
+                                      ...sendgridConfig,
+                                      smtp_username: e.target.value,
+                                    });
+                                  }}
+                                  placeholder="AKIA... or smtp@yourdomain.com"
+                                  className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+                                />
+                              </div>
+                            </>
+                          )}
+
                           <div>
                             <label className="text-slate-700 font-medium block mb-1">
-                              SendGrid Template Name
-                            </label>
-                            <input
-                              type="text"
-                              value={sendgridConfig.template_name}
-                              onChange={(e) => {
-                                setTemplateSaveError(null);
-                                setSendgridConfig({
-                                  ...sendgridConfig,
-                                  template_name: e.target.value,
-                                });
-                              }}
-                              placeholder="e.g. SMSINDIAHUB Email OTP"
-                              className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-600"
-                            />
-                          </div>
-                          <div>
-                            <label className="text-slate-700 font-medium block mb-1">
-                              SendGrid Dynamic Template ID
-                            </label>
-                            <input
-                              type="text"
-                              value={sendgridConfig.template_id}
-                              onChange={(e) => {
-                                setTemplateSaveError(null);
-                                setSendgridConfig({
-                                  ...sendgridConfig,
-                                  template_id: e.target.value,
-                                });
-                              }}
-                              placeholder="d-231f609c79ea48669aff7d4f278d301c"
-                              className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-blue-600"
-                            />
-                          </div>
-                          <div>
-                            <label className="text-slate-700 font-medium block mb-1">
-                              Verified SendGrid From Email
+                              {provMeta.isGmail
+                                ? "Verified Gmail Address"
+                                : `Verified ${provMeta.shortLabel} From Email`}
                             </label>
                             <input
                               type="email"
@@ -7003,10 +7462,11 @@ export default function Home() {
                                   from_email: e.target.value,
                                 });
                               }}
-                              placeholder="noreply@yourdomain.com"
+                              placeholder={provMeta.isGmail ? "yourapp@gmail.com" : "noreply@yourdomain.com"}
                               className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-blue-600"
                             />
                           </div>
+
                           <div>
                             <label className="text-slate-700 font-medium block mb-1">
                               Sender / Brand Display Name
@@ -7025,16 +7485,50 @@ export default function Home() {
                               className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-600"
                             />
                           </div>
+
+                          <div>
+                            <label className="text-slate-700 font-medium block mb-1">
+                              Email Subject (Optional)
+                            </label>
+                            <input
+                              type="text"
+                              value={sendgridConfig.subject}
+                              onChange={(e) => {
+                                setTemplateSaveError(null);
+                                setSendgridConfig({
+                                  ...sendgridConfig,
+                                  subject: e.target.value,
+                                });
+                              }}
+                              placeholder="Your verification OTP code"
+                              className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-slate-900 focus:outline-none focus:border-blue-600"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-slate-700 font-medium block mb-1">
+                              Reply-To Email (Optional)
+                            </label>
+                            <input
+                              type="email"
+                              value={sendgridConfig.reply_to_email}
+                              onChange={(e) => {
+                                setTemplateSaveError(null);
+                                setSendgridConfig({
+                                  ...sendgridConfig,
+                                  reply_to_email: e.target.value,
+                                });
+                              }}
+                              placeholder="support@yourdomain.com"
+                              className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+                            />
+                          </div>
                         </div>
 
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                           <div>
                             <label className="text-slate-700 font-medium block mb-1">
-                              SendGrid API Key (
-                              <code className="text-blue-700 font-mono">
-                                SG.***
-                              </code>
-                              )
+                              {provMeta.secretLabel}
                             </label>
                             <div className="relative">
                               <input
@@ -7048,9 +7542,9 @@ export default function Home() {
                                   });
                                 }}
                                 placeholder={
-                                  sendgridConfig.masked_key
-                                    ? `Saved (${sendgridConfig.masked_key}) — leave blank to keep current key`
-                                    : "Enter SG.*** SendGrid API key"
+                                  hasSavedKey && currentMaskedKey
+                                    ? `Saved (${currentMaskedKey}) — leave blank to keep`
+                                    : provMeta.secretPlaceholder
                                 }
                                 className="w-full bg-white border border-slate-300 rounded-lg pl-3 pr-9 py-2 font-mono text-slate-900 focus:outline-none focus:border-blue-600"
                               />
@@ -7059,8 +7553,8 @@ export default function Home() {
                                 onClick={() => setShowEmailApiKey((v) => !v)}
                                 title={
                                   showEmailApiKey
-                                    ? "Hide API Key"
-                                    : "Show API Key"
+                                    ? "Hide Credential"
+                                    : "Show Credential"
                                 }
                                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer"
                               >
@@ -7095,7 +7589,7 @@ export default function Home() {
                         <div>
                           <div className="flex items-center justify-between mb-1">
                             <label className="text-slate-700 font-medium">
-                              SendGrid Fallback / Body Message (Placeholder:{" "}
+                              Email OTP Body / Fallback Message (Placeholder:{" "}
                               <span className="text-blue-700 font-bold font-mono">
                                 ##var##
                               </span>
@@ -7126,11 +7620,12 @@ export default function Home() {
                       >
                         <Check className="h-4 w-4" />
                         {templateSaving
-                          ? "Saving..."
-                          : "Save & Update SendGrid Email Template"}
+                          ? "Saving & Activating..."
+                          : `Save & Activate ${provMeta.label} Email Config`}
                       </button>
                     </div>
-                  ) : (
+                    );
+                  })() : (
                     <div className="space-y-4 text-xs">
                       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                         <div>
@@ -7526,6 +8021,72 @@ export default function Home() {
                               <span className="italic text-slate-400">
                                 Enter spoken Voice OTP script...
                               </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {selectedService === "EMAIL" && (
+                    <div className="p-5 rounded-xl bg-white border border-blue-200 shadow-xs space-y-3">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                        <span className="text-xs font-bold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                          <Mail className="h-3.5 w-3.5 text-blue-600" />
+                          Live Email Inbox Preview
+                        </span>
+                        <span className="text-[10px] font-mono font-bold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded">
+                          {getEmailProviderMeta(sendgridConfig.provider_name).shortLabel}
+                        </span>
+                      </div>
+
+                      <div className="rounded-xl overflow-hidden border border-slate-200 shadow-xs bg-slate-50">
+                        <div className="bg-white border-b border-slate-200 px-3.5 py-2.5 space-y-1">
+                          <div className="text-xs font-bold text-slate-900 truncate">
+                            {sendgridConfig.subject?.trim() || "Your verification OTP code"}
+                          </div>
+                          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-x-2">
+                            <span>
+                              From:{" "}
+                              <strong className="text-slate-700">
+                                {sendgridConfig.from_name || "SMSIndiaHub Auth"}
+                              </strong>{" "}
+                              <span className="font-mono text-[10px]">
+                                &lt;{sendgridConfig.from_email || "noreply@yourdomain.com"}&gt;
+                              </span>
+                            </span>
+                            {sendgridConfig.reply_to_email && (
+                              <span className="text-[10px] font-mono text-slate-400">
+                                Reply-To: {sendgridConfig.reply_to_email}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        <div className="p-3.5">
+                          <div className="bg-white rounded-lg border border-slate-200 p-3 text-[12px] text-slate-700 leading-relaxed space-y-2">
+                            <p className="whitespace-pre-wrap break-words">
+                              {(activeTemplate.template_body ||
+                                "Your verification code is ##var##. Valid for 5 minutes.")
+                                .replace(/\{\{OTP\}\}/g, "##var##")
+                                .split("##var##")
+                                .map((part, idx, arr) => (
+                                  <React.Fragment key={idx}>
+                                    {part}
+                                    {idx < arr.length - 1 && (
+                                      <strong className="font-mono font-bold text-blue-800 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
+                                        482910
+                                      </strong>
+                                    )}
+                                  </React.Fragment>
+                                ))}
+                            </p>
+                            {sendgridConfig.contact_number && (
+                              <div className="pt-2 border-t border-slate-100 text-[10px] text-slate-400">
+                                Need help? Contact support at{" "}
+                                <span className="font-mono text-slate-600">
+                                  {sendgridConfig.contact_number}
+                                </span>
+                              </div>
                             )}
                           </div>
                         </div>

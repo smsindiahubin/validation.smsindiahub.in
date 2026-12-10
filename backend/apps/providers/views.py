@@ -1,10 +1,6 @@
-import html
-import json
 import logging
 import random
 import re
-import urllib.error
-import urllib.request
 import uuid
 from django.db import transaction
 from rest_framework import permissions, status
@@ -13,10 +9,11 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.accounts.authentication import CsrfExemptSessionAuthentication
-from apps.accounts.models import User
 from apps.api_keys.authentication import ApiKeyAuthentication
 from apps.pricing.models import ChannelType
-from apps.providers.models import TenantEmailConfig, TenantVoiceConfig, TenantWhatsAppConfig
+from apps.providers.adapters.base import ProviderOutcome
+from apps.providers.adapters.email_provider import EmailProviderAdapter
+from apps.providers.models import EmailProviderType, TenantEmailConfig, TenantVoiceConfig, TenantWhatsAppConfig
 from apps.providers.serializers import (
     TenantEmailConfigSerializer,
     TenantVoiceConfigSerializer,
@@ -42,10 +39,67 @@ def _resolve_provider_tenant(request) -> Tenant:
     raise PermissionDenied("Authentication with an active tenant account is required.")
 
 
+def _save_email_provider_config(config: TenantEmailConfig, validated_data: dict, raw_secret: str = "") -> TenantEmailConfig:
+    """
+    Persists active multi-provider Email settings and updates config.provider_profiles
+    so each provider keeps its own encrypted secret and template metadata independently.
+    """
+    prov = (validated_data.get("provider_name") or config.provider_name or EmailProviderType.SENDGRID).strip().upper()
+    config.provider_name = prov
+    for field in (
+        "from_email",
+        "from_name",
+        "template_name",
+        "template_id",
+        "subject",
+        "contact_number",
+        "reply_to_email",
+        "provider_region",
+        "smtp_host",
+        "smtp_port",
+        "smtp_username",
+        "smtp_use_tls",
+        "is_active",
+    ):
+        if field in validated_data and validated_data[field] is not None:
+            setattr(config, field, validated_data[field])
+
+    profiles = dict(config.provider_profiles or {})
+    entry = dict(profiles.get(prov) or {})
+    entry.update(
+        {
+            "from_email": config.from_email or "",
+            "from_name": config.from_name or "SMSIndiaHub Auth",
+            "template_name": config.template_name or "",
+            "template_id": config.template_id or "",
+            "subject": config.subject or "",
+            "contact_number": config.contact_number or "",
+            "reply_to_email": config.reply_to_email or "",
+            "provider_region": config.provider_region or "in",
+            "smtp_host": config.smtp_host or ("smtp.gmail.com" if prov == EmailProviderType.GMAIL else ""),
+            "smtp_port": config.smtp_port or 587,
+            "smtp_username": config.smtp_username or "",
+            "smtp_use_tls": bool(config.smtp_use_tls),
+        }
+    )
+    profiles[prov] = entry
+    config.provider_profiles = profiles
+
+    clean_secret = (raw_secret or "").strip()
+    if clean_secret:
+        config.set_provider_secret(prov, clean_secret)
+    else:
+        existing_secret = config.get_provider_secret(prov)
+        config.api_key = existing_secret if prov == EmailProviderType.SENDGRID else ""
+
+    config.save()
+    return config
+
+
 class TenantEmailConfigView(APIView):
     """
-    Tenant SendGrid Configuration API.
-    Enables authenticated customer tenants to view and update their dedicated SendGrid email credentials.
+    Multi-Provider Tenant Email OTP Configuration API.
+    Supports SendGrid, Zoho ZeptoMail, Brevo, Resend, Mailchimp (Mandrill), Gmail, and Custom SMTP.
     """
 
     authentication_classes = [ApiKeyAuthentication, CsrfExemptSessionAuthentication]
@@ -56,7 +110,7 @@ class TenantEmailConfigView(APIView):
         config, _ = TenantEmailConfig.objects.get_or_create(
             tenant=tenant,
             defaults={
-                "provider_name": "SENDGRID",
+                "provider_name": EmailProviderType.SENDGRID,
                 "api_key": "",
                 "from_email": tenant.contact_email or "noreply@validation.smsindiahub.in",
                 "from_name": tenant.company_name or tenant.name or "SMSIndiaHub Auth",
@@ -67,31 +121,25 @@ class TenantEmailConfigView(APIView):
             },
         )
         serializer = TenantEmailConfigSerializer(config)
-        return Response(
-            {
-                "status": "success",
-                "data": serializer.data,
-                "error": None,
-            }
-        )
+        return Response({"status": "success", "data": serializer.data, "error": None})
 
     def post(self, request):
         tenant = _resolve_provider_tenant(request)
-        config, _ = TenantEmailConfig.objects.get_or_create(tenant=tenant)
+        config, _ = TenantEmailConfig.objects.get_or_create(
+            tenant=tenant,
+            defaults={
+                "provider_name": EmailProviderType.SENDGRID,
+                "api_key": "",
+                "from_email": tenant.contact_email or "noreply@validation.smsindiahub.in",
+                "from_name": tenant.company_name or tenant.name or "SMSIndiaHub Auth",
+            },
+        )
         payload = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
-        api_key_val = payload.pop("api_key", None)
-
         serializer = TenantEmailConfigSerializer(config, data=payload, partial=True)
         serializer.is_valid(raise_exception=True)
-
-        # Update api_key only if supplied non-empty
-        if api_key_val and str(api_key_val).strip():
-            clean_key = str(api_key_val).strip()
-            if not (clean_key.startswith("SG.") or clean_key.startswith("SG_MOCK")):
-                raise ValidationError({"api_key": "SendGrid API keys must begin with 'SG.'"})
-            serializer.save(api_key=clean_key)
-        else:
-            serializer.save()
+        validated = dict(serializer.validated_data)
+        raw_secret = validated.pop("api_key", "")
+        _save_email_provider_config(config, validated, raw_secret=raw_secret)
 
         from apps.audit.models import AuditAction
         from apps.audit.services import AuditService
@@ -103,8 +151,9 @@ class TenantEmailConfigView(APIView):
             resource_type="PROVIDER_CONFIG",
             resource_id=str(config.id),
             details={
-                "summary": f"Updated SendGrid Email configuration (from: {config.from_email})",
+                "summary": f"Updated {config.provider_name} Email configuration (from: {config.from_email})",
                 "channel": "EMAIL",
+                "provider_name": config.provider_name,
                 "from_email": config.from_email,
             },
         )
@@ -113,7 +162,7 @@ class TenantEmailConfigView(APIView):
             {
                 "status": "success",
                 "data": TenantEmailConfigSerializer(config).data,
-                "message": "SendGrid Email configuration saved successfully.",
+                "message": f"{config.get_provider_name_display()} Email configuration saved successfully.",
                 "error": None,
             },
             status=status.HTTP_200_OK,
@@ -122,167 +171,119 @@ class TenantEmailConfigView(APIView):
 
 class SendGridEmailDispatchView(APIView):
     """
-    Live SendGrid Dynamic Email Dispatch API.
-    Accepts comma-separated recipients, SendGrid template ID, from email, and body format
-    directly from the UI fields, dispatches to SendGrid Web API v3, and stores configuration.
+    Live Multi-Provider Email Dispatch API (reusing EmailProviderAdapter).
+    Saves the selected provider settings and dispatches OTP test emails via the active provider.
     """
 
     authentication_classes = [ApiKeyAuthentication, CsrfExemptSessionAuthentication]
     permission_classes = [permissions.IsAuthenticated]
 
     EMAIL_REGEX = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
-    SENDGRID_API_URL = "https://api.sendgrid.com/v3/mail/send"
 
     def post(self, request):
         tenant = _resolve_provider_tenant(request)
+        email_config, _ = TenantEmailConfig.objects.get_or_create(
+            tenant=tenant,
+            defaults={
+                "provider_name": EmailProviderType.SENDGRID,
+                "from_email": tenant.contact_email or "noreply@validation.smsindiahub.in",
+                "from_name": tenant.company_name or tenant.name or "SMSIndiaHub Auth",
+            },
+        )
 
-        # Get or update stored email config
-        email_config, _ = TenantEmailConfig.objects.get_or_create(tenant=tenant)
+        raw_data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data or {})
+        raw_recipients = raw_data.pop("recipients", "")
+        email_body = str(
+            raw_data.pop(
+                "email_body",
+                "Your verification code for SMSIndiaHub is ##var##. Valid for 5 minutes. Do not share this OTP with anyone.",
+            )
+        )
+        otp_code = str(raw_data.pop("otp_code", "") or random.randint(100000, 999999))
+        raw_data.pop("tenant_id", None)
 
-        raw_recipients = request.data.get("recipients", "")
-        template_name = request.data.get("template_name", "SMSINDIAHUB emails").strip()
-        template_id = request.data.get("template_id", "d-231f609c79ea48669aff7d4f278d301c").strip()
-        from_email = request.data.get("from_email", "abhishek71smsindiahub@gmail.com").strip()
-        from_name = request.data.get("from_name", "SMSIndiaHub Auth").strip()
-        subject = request.data.get("subject", "Your Verification Code — SMSIndiaHub").strip()
-        email_body = request.data.get("email_body", "Your verification code for SMSIndiaHub is ##var##. Valid for 5 minutes. Do not share this OTP with anyone.")
-        otp_code = str(request.data.get("otp_code") or random.randint(100000, 999999))
-        api_key = (request.data.get("api_key") or email_config.api_key or "").strip()
+        serializer = TenantEmailConfigSerializer(email_config, data=raw_data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        validated = dict(serializer.validated_data)
+        raw_secret = validated.pop("api_key", "")
+        _save_email_provider_config(email_config, validated, raw_secret=raw_secret)
 
-        # Update saved email config in DB
-        email_config.template_name = template_name
-        email_config.template_id = template_id
-        email_config.from_email = from_email
-        email_config.from_name = from_name
-        if api_key and (api_key.startswith("SG.") or api_key.startswith("SG_MOCK")):
-            email_config.api_key = api_key
-        email_config.save()
-
-        # Parse recipients (comma-separated or list)
         recipient_list = []
         if isinstance(raw_recipients, list):
-            recipient_list = [r.strip().lower() for r in raw_recipients if r and str(r).strip()]
+            recipient_list = [str(r).strip().lower() for r in raw_recipients if r and str(r).strip()]
         elif isinstance(raw_recipients, str):
-            for part in raw_recipients.split(","):
-                clean = part.strip().lower()
-                if clean:
-                    recipient_list.append(clean)
+            recipient_list = [part.strip().lower() for part in raw_recipients.split(",") if part.strip()]
 
         if not recipient_list:
-            raise ValidationError({"recipients": "At least one recipient email address is required (e.g. user1@example.com, user2@example.com)."})
+            raise ValidationError(
+                {"recipients": "At least one recipient email address is required (e.g. user1@example.com, user2@example.com)."}
+            )
 
-        # Validate syntax
         invalid_emails = [r for r in recipient_list if not re.match(self.EMAIL_REGEX, r)]
         if invalid_emails:
             raise ValidationError({"recipients": f"Invalid email format: {', '.join(invalid_emails)}"})
 
-        # Render message text by replacing ##var## with otp_code
-        rendered_body = email_body.replace("##var##", otp_code).replace("{#var#}", otp_code).replace("{otp}", otp_code)
+        rendered_body = (
+            email_body.replace("##var##", otp_code)
+            .replace("{#var#}", otp_code)
+            .replace("{otp}", otp_code)
+            .replace("{{OTP}}", otp_code)
+        )
+        adapter = EmailProviderAdapter(tenant=tenant)
 
         results = []
         successful_count = 0
         failed_count = 0
-
-        # Check if live SendGrid API key is provided
-        is_live_sg_key = api_key and api_key.startswith("SG.") and not "mock" in api_key.lower()
-
         for recipient in recipient_list:
-            correlation_id = f"SG-{uuid.uuid4().hex[:12].upper()}"
-
-            if is_live_sg_key:
-                # Live SendGrid v3 API call
-                try:
-                    personalization = {
-                        "to": [{"email": recipient}],
-                        "dynamic_template_data": {
-                            "otp": otp_code,
-                            "code": otp_code,
-                            "template_name": template_name,
-                            "body": rendered_body,
-                        },
-                    }
-                    clean_subject = re.sub(r"[\r\n]+", " ", subject).strip() or "Your Verification Code — SMSIndiaHub"
-                    safe_html_body = html.escape(rendered_body).replace("\n", "<br/>")
-                    payload = {
-                        "personalizations": [personalization],
-                        "from": {"email": from_email, "name": from_name},
-                        "subject": clean_subject,
-                        "content": [{"type": "text/html", "value": f"<p>{safe_html_body}</p>"}],
-                        "custom_args": {"correlation_id": correlation_id},
-                    }
-                    if template_id and template_id.startswith("d-"):
-                        payload["template_id"] = template_id
-
-                    req_data = json.dumps(payload).encode("utf-8")
-                    req = urllib.request.Request(
-                        self.SENDGRID_API_URL,
-                        data=req_data,
-                        headers={
-                            "Authorization": f"Bearer {api_key}",
-                            "Content-Type": "application/json",
-                            "User-Agent": "SMSIndiaHub-OTP-Validator/2.5",
-                        },
-                        method="POST",
-                    )
-                    with urllib.request.urlopen(req, timeout=10) as resp:
-                        status_code = resp.status
-                        x_msg_id = resp.headers.get("X-Message-Id", correlation_id)
-                        successful_count += 1
-                        results.append({
-                            "recipient": recipient,
-                            "status": "ACCEPTED",
-                            "message_id": x_msg_id,
-                            "gateway": "SENDGRID_LIVE_V3",
-                            "status_code": status_code,
-                            "otp": otp_code,
-                        })
-                except urllib.error.HTTPError as http_err:
-                    error_body = ""
-                    try:
-                        error_body = http_err.read().decode("utf-8")
-                    except Exception:
-                        pass
-                    failed_count += 1
-                    results.append({
-                        "recipient": recipient,
-                        "status": "FAILED",
-                        "error": f"SendGrid error ({http_err.code}): {http_err.reason}",
-                        "details": error_body,
-                        "gateway": "SENDGRID_LIVE_V3",
-                    })
-                except Exception as exc:
-                    failed_count += 1
-                    results.append({
-                        "recipient": recipient,
-                        "status": "FAILED",
-                        "error": str(exc),
-                        "gateway": "SENDGRID_LIVE_V3",
-                    })
-            else:
-                # Simulated / Sandbox SendGrid Dispatch
+            correlation_id = f"MAIL-{uuid.uuid4().hex[:12].upper()}"
+            res = adapter.submit_message(
+                recipient=recipient,
+                message_text=rendered_body,
+                correlation_id=correlation_id,
+                metadata={"otp_code": otp_code, "subject": email_config.subject or ""},
+            )
+            gateway_used = (res.raw_response_redacted or {}).get("gateway", email_config.provider_name)
+            if res.outcome == ProviderOutcome.ACCEPTED:
                 successful_count += 1
-                results.append({
-                    "recipient": recipient,
-                    "status": "ACCEPTED",
-                    "message_id": correlation_id,
-                    "gateway": "SENDGRID_SANDBOX",
-                    "status_code": 202,
-                    "otp": otp_code,
-                    "rendered_text": rendered_body,
-                })
+                results.append(
+                    {
+                        "recipient": recipient,
+                        "status": "ACCEPTED",
+                        "message_id": res.provider_reference_id or correlation_id,
+                        "gateway": gateway_used,
+                        "status_code": (res.raw_response_redacted or {}).get("status_code", 200),
+                        "otp": otp_code,
+                        "rendered_text": rendered_body,
+                    }
+                )
+            else:
+                failed_count += 1
+                results.append(
+                    {
+                        "recipient": recipient,
+                        "status": "FAILED",
+                        "error": res.error_message or res.error_code or "Email dispatch failed.",
+                        "details": (res.raw_response_redacted or {}).get("detail", ""),
+                        "gateway": gateway_used,
+                    }
+                )
 
         overall_status = "success" if successful_count > 0 else "error"
-
         return Response(
             {
                 "status": overall_status,
-                "message": f"Dispatched email to {successful_count} recipient(s)." if successful_count > 0 else "Failed to dispatch emails.",
+                "message": (
+                    f"Dispatched email via {email_config.get_provider_name_display()} to {successful_count} recipient(s)."
+                    if successful_count > 0
+                    else f"Failed to dispatch emails via {email_config.get_provider_name_display()}."
+                ),
                 "data": {
-                    "template_name": template_name,
-                    "template_id": template_id,
-                    "from_email": from_email,
-                    "from_name": from_name,
-                    "subject": subject,
+                    "provider_name": email_config.provider_name,
+                    "template_name": email_config.template_name,
+                    "template_id": email_config.template_id,
+                    "from_email": email_config.from_email,
+                    "from_name": email_config.from_name,
+                    "subject": adapter._resolved_subject(),
                     "otp_code": otp_code,
                     "rendered_body": rendered_body,
                     "total_recipients": len(recipient_list),

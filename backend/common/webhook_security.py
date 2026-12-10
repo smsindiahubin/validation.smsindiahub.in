@@ -32,6 +32,44 @@ def verify_webhook_secret(request, specific_setting: str = "WEBHOOK_SHARED_SECRE
         raise PermissionDenied("Invalid or missing webhook authorization secret.")
 
 
+def validate_safe_external_hostname(hostname: str, field_name: str = "smtp_host") -> str:
+    """
+    Validates that a raw hostname (such as an SMTP server) is non-empty and does not
+    point to loopback, private, link-local, or cloud metadata IP addresses (SSRF protection).
+    """
+    clean = str(hostname or "").strip().lower()
+    if not clean or "://" in clean or "/" in clean or any(c.isspace() for c in clean):
+        raise ValidationError({field_name: "Please enter a valid external hostname (without protocol or spaces)."})
+
+    if clean in {"localhost", "localhost.localdomain", "metadata.google.internal"}:
+        raise ValidationError({field_name: "Restricted or internal hostname is not allowed."})
+
+    try:
+        ip_obj = ipaddress.ip_address(clean)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_multicast
+            or ip_obj.is_reserved
+        ):
+            raise ValidationError({field_name: "Private or internal IP addresses are prohibited."})
+    except ValueError:
+        nat64_net = ipaddress.IPv6Network("64:ff9b::/96")
+        try:
+            for info in socket.getaddrinfo(clean, None):
+                resolved_ip = info[4][0]
+                ip_obj = ipaddress.ip_address(resolved_ip.split("%")[0])
+                if ip_obj.version == 6 and ip_obj in nat64_net:
+                    ip_obj = ipaddress.IPv4Address(int(ip_obj) & 0xFFFFFFFF)
+                if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved:
+                    raise ValidationError({field_name: "Hostname resolves to a restricted internal IP."})
+        except socket.gaierror:
+            pass
+
+    return clean
+
+
 def validate_safe_external_https_url(url: str, allowed_hosts=None, field_name: str = "api_base_url") -> str:
     """
     Validates that a URL uses HTTPS, matches the strict domain allowlist (if provided),
